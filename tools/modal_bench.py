@@ -188,7 +188,8 @@ def build_image() -> Any:
         )
         .add_local_dir(ROOT, remote_path=REMOTE_ROOT, copy=True, ignore=list(MODAL_IGNORE_PATTERNS))
         .run_commands(
-            f"cd {REMOTE_ROOT} && maturin develop --release --locked --manifest-path crates/uniqtoken_core/Cargo.toml",
+            f"cd {REMOTE_ROOT} && maturin develop --release --locked --manifest-path crates/uniqtoken_core/Cargo.toml "
+            "&& python -c \"import uniqtoken_core; assert hasattr(uniqtoken_core, 'rust_encode_text_native_batch')\"",
         )
     )
 
@@ -207,7 +208,12 @@ if modal is not None:
         """Execute ``mode`` inside the compiled Modal container and return output + receipts."""
         remote_out = "/tmp/canonical_out"
         cmd = build_remote_command(mode, remote_output=remote_out, extra_args=extra_args or [])
+        if cmd and cmd[0] == "python":
+            cmd[0] = f"{REMOTE_VENV}/bin/python"
         env = dict(os.environ)
+        env["VIRTUAL_ENV"] = REMOTE_VENV
+        env["PATH"] = f"{REMOTE_VENV}/bin:/root/.cargo/bin:/usr/local/bin:/usr/bin:/bin"
+        env["PYTHONPATH"] = REMOTE_ROOT
         env["UNIQTOKEN_GIT_COMMIT"] = git_commit
         env["UNIQTOKEN_GIT_DIRTY"] = "1" if git_dirty else "0"
         env["RAYON_NUM_THREADS"] = "1"
