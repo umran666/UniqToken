@@ -2,26 +2,26 @@
   "schema_version": "1.0",
   "gate_issue": 106,
   "source": {
-    "path": "benchmarks/canonical/issue105/results.json",
-    "sha256": "9515f5b2bf3fbef4193ac19c0eb6436a2264210abf61f77aac6e3fe798040120",
-    "git_commit": "a0fd66636051dbf03b83525a8557da335949c39b",
-    "measured_at": "2026-10-08T05:53:41Z",
-    "recorded_at": "2026-10-23T06:56:45Z"
+    "path": "benchmarks/canonical/issue153/results.json",
+    "sha256": "a1e47540810069be12bdf09c9eeb81a3e1a12ff418811d8396711c6f11e39734",
+    "git_commit": "70876d556908070ca494e4612281a5bc19a34ba6",
+    "measured_at": "2026-11-30T08:23:50Z",
+    "recorded_at": "2026-11-30T08:25:48Z"
   },
   "expiry": {
     "anchor": "source.measured_at when available, else source.recorded_at",
     "max_age_days": 30,
-    "expires_at": "2026-11-07T05:53:41Z"
+    "expires_at": "2026-12-30T08:23:50Z"
   },
   "fingerprint": {
-    "platform": "Windows-11-10.0.26200-SP0",
-    "machine": "AMD64",
-    "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
-    "physical_cpus": 8,
-    "logical_cpus": 12,
-    "total_ram_gb": 8,
+    "platform": "Linux-4.19.0-gvisor-x86_64-with-glibc2.36",
+    "machine": "x86_64",
+    "processor": "",
+    "physical_cpus": 18,
+    "logical_cpus": 18,
+    "total_ram_gb": 396,
     "build_mode": "release",
-    "python_version": "3.13.1 (tags/v3.13.1:0671451, Dec  3 2024, 19:06:28) [MSC v.1942 64 bit (AMD64)]",
+    "python_version": "3.11.12 (main, May 21 2025, 23:34:13) [GCC 12.2.0]",
     "worker_count": 1,
     "warmup": 3,
     "repetitions": 7,
@@ -30,16 +30,22 @@
       "uniqtoken": {
         "available": true,
         "version": "1.0.0",
-        "engine": "Python (native core uncompiled on Windows MSVC without link.exe)"
+        "engine": "Rust native core (uniqtoken_core, fused pipeline)",
+        "native_active": true
+      },
+      "tiktoken": {
+        "available": true,
+        "version": "0.14.0",
+        "engine": "Tiktoken Rust CoreBPE"
       },
       "sentencepiece": {
         "available": true,
-        "version": "0.2.2",
+        "version": "0.2.3",
         "engine": "SentencePiece C++ runtime"
       },
       "tokenizers": {
         "available": true,
-        "version": "0.23.2",
+        "version": "0.23.3",
         "engine": "Tokenizers Rust runtime"
       }
     }
@@ -61,720 +67,960 @@
   },
   "records": {
     "uniqtoken|short_b1": {
-      "throughput_mb_s": 0.439,
+      "throughput_mb_s": 4.599,
       "throughput_ci_95_mb_s": [
-        0.303,
-        0.45
+        2.937,
+        4.676
       ],
-      "peak_rss_mb": 31.37,
+      "peak_rss_mb": 36.57,
+      "batch_size": 1,
+      "fixture": "short",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|short_b1": {
+      "throughput_mb_s": 5.037,
+      "throughput_ci_95_mb_s": [
+        2.766,
+        5.138
+      ],
+      "peak_rss_mb": 38.16,
       "batch_size": 1,
       "fixture": "short",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|short_b1": {
-      "throughput_mb_s": 10.233,
+      "throughput_mb_s": 9.776,
       "throughput_ci_95_mb_s": [
-        3.537,
-        10.476
+        5.375,
+        9.953
       ],
-      "peak_rss_mb": 32.8,
+      "peak_rss_mb": 39.5,
       "batch_size": 1,
       "fixture": "short",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|short_b1": {
-      "throughput_mb_s": 2.638,
+      "throughput_mb_s": 2.71,
       "throughput_ci_95_mb_s": [
-        1.398,
-        2.67
+        2.004,
+        2.798
       ],
-      "peak_rss_mb": 32.84,
+      "peak_rss_mb": 44.75,
       "batch_size": 1,
       "fixture": "short",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|short_b8": {
-      "throughput_mb_s": 0.349,
+      "throughput_mb_s": 4.021,
       "throughput_ci_95_mb_s": [
-        0.293,
-        0.421
+        3.544,
+        4.793
       ],
-      "peak_rss_mb": 31.3,
+      "peak_rss_mb": 36.55,
+      "batch_size": 8,
+      "fixture": "short",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|short_b8": {
+      "throughput_mb_s": 0.351,
+      "throughput_ci_95_mb_s": [
+        0.155,
+        0.365
+      ],
+      "peak_rss_mb": 40.62,
       "batch_size": 8,
       "fixture": "short",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|short_b8": {
-      "throughput_mb_s": 0.518,
+      "throughput_mb_s": 0.512,
       "throughput_ci_95_mb_s": [
-        0.358,
-        0.596
+        0.426,
+        0.618
       ],
-      "peak_rss_mb": 33.14,
+      "peak_rss_mb": 40.4,
       "batch_size": 8,
       "fixture": "short",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|short_b8": {
-      "throughput_mb_s": 2.922,
+      "throughput_mb_s": 1.162,
       "throughput_ci_95_mb_s": [
-        1.855,
-        3.522
+        0.891,
+        1.315
       ],
-      "peak_rss_mb": 34.31,
+      "peak_rss_mb": 45.03,
       "batch_size": 8,
       "fixture": "short",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|short_b32": {
-      "throughput_mb_s": 0.449,
+      "throughput_mb_s": 3.862,
       "throughput_ci_95_mb_s": [
-        0.401,
-        0.459
+        3.233,
+        4.816
       ],
-      "peak_rss_mb": 31.41,
+      "peak_rss_mb": 36.68,
+      "batch_size": 32,
+      "fixture": "short",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|short_b32": {
+      "throughput_mb_s": 0.517,
+      "throughput_ci_95_mb_s": [
+        0.406,
+        0.538
+      ],
+      "peak_rss_mb": 40.61,
       "batch_size": 32,
       "fixture": "short",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|short_b32": {
-      "throughput_mb_s": 1.793,
+      "throughput_mb_s": 0.961,
       "throughput_ci_95_mb_s": [
-        1.382,
-        2.2
+        0.851,
+        1.131
       ],
-      "peak_rss_mb": 33.54,
+      "peak_rss_mb": 41.06,
       "batch_size": 32,
       "fixture": "short",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|short_b32": {
-      "throughput_mb_s": 5.29,
+      "throughput_mb_s": 1.009,
       "throughput_ci_95_mb_s": [
-        5.122,
-        5.945
+        0.907,
+        1.616
       ],
-      "peak_rss_mb": 34.95,
+      "peak_rss_mb": 45.08,
       "batch_size": 32,
       "fixture": "short",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|short_b128": {
-      "throughput_mb_s": 0.204,
+      "throughput_mb_s": 7.673,
       "throughput_ci_95_mb_s": [
-        0.195,
-        0.234
+        5.168,
+        8.422
       ],
-      "peak_rss_mb": 32.08,
+      "peak_rss_mb": 36.7,
+      "batch_size": 128,
+      "fixture": "short",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|short_b128": {
+      "throughput_mb_s": 0.716,
+      "throughput_ci_95_mb_s": [
+        0.631,
+        0.822
+      ],
+      "peak_rss_mb": 40.7,
       "batch_size": 128,
       "fixture": "short",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|short_b128": {
-      "throughput_mb_s": 7.583,
+      "throughput_mb_s": 3.235,
       "throughput_ci_95_mb_s": [
-        6.838,
-        8.677
+        3.035,
+        3.346
       ],
-      "peak_rss_mb": 33.84,
+      "peak_rss_mb": 41.13,
       "batch_size": 128,
       "fixture": "short",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|short_b128": {
-      "throughput_mb_s": 7.468,
+      "throughput_mb_s": 2.403,
       "throughput_ci_95_mb_s": [
-        7.233,
-        7.725
+        2.28,
+        2.53
       ],
-      "peak_rss_mb": 35.89,
+      "peak_rss_mb": 45.32,
       "batch_size": 128,
       "fixture": "short",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|medium_b1": {
-      "throughput_mb_s": 1.418,
+      "throughput_mb_s": 3.747,
       "throughput_ci_95_mb_s": [
-        0.922,
-        1.725
+        3.536,
+        3.807
       ],
-      "peak_rss_mb": 31.67,
+      "peak_rss_mb": 36.74,
+      "batch_size": 1,
+      "fixture": "medium",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|medium_b1": {
+      "throughput_mb_s": 18.668,
+      "throughput_ci_95_mb_s": [
+        15.193,
+        19.665
+      ],
+      "peak_rss_mb": 38.18,
       "batch_size": 1,
       "fixture": "medium",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|medium_b1": {
-      "throughput_mb_s": 20.833,
+      "throughput_mb_s": 18.814,
       "throughput_ci_95_mb_s": [
-        16.505,
-        20.927
+        15.252,
+        19.821
       ],
-      "peak_rss_mb": 32.77,
+      "peak_rss_mb": 39.53,
       "batch_size": 1,
       "fixture": "medium",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|medium_b1": {
-      "throughput_mb_s": 5.236,
+      "throughput_mb_s": 3.752,
       "throughput_ci_95_mb_s": [
-        3.974,
-        5.316
+        3.419,
+        3.829
       ],
-      "peak_rss_mb": 33.5,
+      "peak_rss_mb": 45.0,
       "batch_size": 1,
       "fixture": "medium",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|medium_b8": {
-      "throughput_mb_s": 1.52,
+      "throughput_mb_s": 3.844,
       "throughput_ci_95_mb_s": [
-        1.363,
-        1.628
+        3.802,
+        3.884
       ],
-      "peak_rss_mb": 31.72,
+      "peak_rss_mb": 36.76,
+      "batch_size": 8,
+      "fixture": "medium",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|medium_b8": {
+      "throughput_mb_s": 4.408,
+      "throughput_ci_95_mb_s": [
+        2.948,
+        5.259
+      ],
+      "peak_rss_mb": 40.63,
       "batch_size": 8,
       "fixture": "medium",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|medium_b8": {
-      "throughput_mb_s": 8.529,
+      "throughput_mb_s": 6.927,
       "throughput_ci_95_mb_s": [
-        6.654,
-        13.006
+        6.259,
+        7.127
       ],
-      "peak_rss_mb": 34.86,
+      "peak_rss_mb": 41.04,
       "batch_size": 8,
       "fixture": "medium",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|medium_b8": {
-      "throughput_mb_s": 6.916,
+      "throughput_mb_s": 2.15,
       "throughput_ci_95_mb_s": [
-        5.347,
-        10.009
+        1.574,
+        3.661
       ],
-      "peak_rss_mb": 39.33,
+      "peak_rss_mb": 45.38,
       "batch_size": 8,
       "fixture": "medium",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|medium_b32": {
-      "throughput_mb_s": 1.569,
+      "throughput_mb_s": 3.856,
       "throughput_ci_95_mb_s": [
-        1.451,
-        1.621
+        3.407,
+        3.89
       ],
-      "peak_rss_mb": 31.64,
+      "peak_rss_mb": 37.98,
+      "batch_size": 32,
+      "fixture": "medium",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|medium_b32": {
+      "throughput_mb_s": 5.561,
+      "throughput_ci_95_mb_s": [
+        3.998,
+        7.427
+      ],
+      "peak_rss_mb": 40.76,
       "batch_size": 32,
       "fixture": "medium",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|medium_b32": {
-      "throughput_mb_s": 23.335,
+      "throughput_mb_s": 9.9,
       "throughput_ci_95_mb_s": [
-        20.656,
-        29.821
+        9.422,
+        11.014
       ],
-      "peak_rss_mb": 37.38,
+      "peak_rss_mb": 44.18,
       "batch_size": 32,
       "fixture": "medium",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|medium_b32": {
-      "throughput_mb_s": 9.936,
+      "throughput_mb_s": 2.683,
       "throughput_ci_95_mb_s": [
-        8.298,
-        11.735
+        1.818,
+        3.645
       ],
-      "peak_rss_mb": 41.75,
+      "peak_rss_mb": 46.95,
       "batch_size": 32,
       "fixture": "medium",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|medium_b128": {
-      "throughput_mb_s": 0.835,
+      "throughput_mb_s": 3.814,
       "throughput_ci_95_mb_s": [
-        0.677,
-        1.181
+        3.734,
+        3.934
       ],
-      "peak_rss_mb": 33.08,
+      "peak_rss_mb": 40.82,
+      "batch_size": 128,
+      "fixture": "medium",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|medium_b128": {
+      "throughput_mb_s": 7.756,
+      "throughput_ci_95_mb_s": [
+        6.793,
+        8.935
+      ],
+      "peak_rss_mb": 42.22,
       "batch_size": 128,
       "fixture": "medium",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|medium_b128": {
-      "throughput_mb_s": 33.229,
+      "throughput_mb_s": 15.048,
       "throughput_ci_95_mb_s": [
-        29.492,
-        40.802
+        12.085,
+        16.4
       ],
-      "peak_rss_mb": 43.49,
+      "peak_rss_mb": 54.27,
       "batch_size": 128,
       "fixture": "medium",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|medium_b128": {
-      "throughput_mb_s": 14.906,
+      "throughput_mb_s": 3.548,
       "throughput_ci_95_mb_s": [
-        13.687,
-        15.705
+        3.206,
+        3.741
       ],
-      "peak_rss_mb": 48.63,
+      "peak_rss_mb": 51.3,
       "batch_size": 128,
       "fixture": "medium",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|long_b1": {
-      "throughput_mb_s": 1.725,
+      "throughput_mb_s": 4.433,
       "throughput_ci_95_mb_s": [
-        1.523,
-        1.82
+        4.265,
+        4.507
       ],
-      "peak_rss_mb": 32.54,
+      "peak_rss_mb": 36.78,
+      "batch_size": 1,
+      "fixture": "long",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|long_b1": {
+      "throughput_mb_s": 18.533,
+      "throughput_ci_95_mb_s": [
+        17.766,
+        20.06
+      ],
+      "peak_rss_mb": 38.19,
       "batch_size": 1,
       "fixture": "long",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|long_b1": {
-      "throughput_mb_s": 17.941,
+      "throughput_mb_s": 18.644,
       "throughput_ci_95_mb_s": [
-        12.657,
-        18.37
+        15.978,
+        19.015
       ],
-      "peak_rss_mb": 33.04,
+      "peak_rss_mb": 39.87,
       "batch_size": 1,
       "fixture": "long",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|long_b1": {
-      "throughput_mb_s": 4.432,
+      "throughput_mb_s": 4.302,
       "throughput_ci_95_mb_s": [
-        2.58,
-        4.981
+        4.165,
+        4.347
       ],
-      "peak_rss_mb": 34.2,
+      "peak_rss_mb": 45.42,
       "batch_size": 1,
       "fixture": "long",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|long_b8": {
-      "throughput_mb_s": 1.58,
+      "throughput_mb_s": 4.198,
       "throughput_ci_95_mb_s": [
-        1.444,
-        1.774
+        4.129,
+        4.385
       ],
-      "peak_rss_mb": 33.22,
+      "peak_rss_mb": 37.88,
+      "batch_size": 8,
+      "fixture": "long",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|long_b8": {
+      "throughput_mb_s": 8.676,
+      "throughput_ci_95_mb_s": [
+        5.069,
+        9.295
+      ],
+      "peak_rss_mb": 40.73,
       "batch_size": 8,
       "fixture": "long",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|long_b8": {
-      "throughput_mb_s": 20.234,
+      "throughput_mb_s": 11.174,
       "throughput_ci_95_mb_s": [
-        18.448,
-        22.498
+        10.374,
+        12.471
       ],
-      "peak_rss_mb": 37.01,
+      "peak_rss_mb": 43.88,
       "batch_size": 8,
       "fixture": "long",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|long_b8": {
-      "throughput_mb_s": 8.518,
+      "throughput_mb_s": 3.787,
       "throughput_ci_95_mb_s": [
-        6.866,
-        10.574
+        2.581,
+        4.028
       ],
-      "peak_rss_mb": 42.66,
+      "peak_rss_mb": 47.45,
       "batch_size": 8,
       "fixture": "long",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|long_b32": {
-      "throughput_mb_s": 0.97,
+      "throughput_mb_s": 4.224,
       "throughput_ci_95_mb_s": [
-        0.872,
-        1.488
+        3.976,
+        4.413
       ],
-      "peak_rss_mb": 33.27,
+      "peak_rss_mb": 41.61,
+      "batch_size": 32,
+      "fixture": "long",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|long_b32": {
+      "throughput_mb_s": 11.112,
+      "throughput_ci_95_mb_s": [
+        9.743,
+        12.0
+      ],
+      "peak_rss_mb": 42.13,
       "batch_size": 32,
       "fixture": "long",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|long_b32": {
-      "throughput_mb_s": 24.84,
+      "throughput_mb_s": 16.324,
       "throughput_ci_95_mb_s": [
-        18.625,
-        26.425
+        14.254,
+        17.266
       ],
-      "peak_rss_mb": 45.83,
+      "peak_rss_mb": 56.2,
       "batch_size": 32,
       "fixture": "long",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|long_b32": {
-      "throughput_mb_s": 13.94,
+      "throughput_mb_s": 3.997,
       "throughput_ci_95_mb_s": [
-        11.704,
-        17.775
+        3.684,
+        4.053
       ],
-      "peak_rss_mb": 51.52,
+      "peak_rss_mb": 52.48,
       "batch_size": 32,
       "fixture": "long",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|long_b128": {
-      "throughput_mb_s": 0.928,
+      "throughput_mb_s": 4.156,
       "throughput_ci_95_mb_s": [
-        0.867,
-        0.992
+        3.965,
+        4.286
       ],
-      "peak_rss_mb": 37.23,
+      "peak_rss_mb": 54.89,
+      "batch_size": 128,
+      "fixture": "long",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|long_b128": {
+      "throughput_mb_s": 15.343,
+      "throughput_ci_95_mb_s": [
+        10.916,
+        17.3
+      ],
+      "peak_rss_mb": 47.57,
       "batch_size": 128,
       "fixture": "long",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|long_b128": {
-      "throughput_mb_s": 26.036,
+      "throughput_mb_s": 15.756,
       "throughput_ci_95_mb_s": [
-        23.709,
-        29.353
+        14.497,
+        17.404
       ],
-      "peak_rss_mb": 75.54,
+      "peak_rss_mb": 77.74,
       "batch_size": 128,
       "fixture": "long",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|long_b128": {
-      "throughput_mb_s": 18.611,
+      "throughput_mb_s": 3.793,
       "throughput_ci_95_mb_s": [
-        15.256,
-        19.019
+        3.408,
+        3.977
       ],
-      "peak_rss_mb": 73.11,
+      "peak_rss_mb": 73.26,
       "batch_size": 128,
       "fixture": "long",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|multilingual_b1": {
-      "throughput_mb_s": 0.087,
+      "throughput_mb_s": 2.257,
       "throughput_ci_95_mb_s": [
-        0.083,
-        0.089
+        2.139,
+        2.29
       ],
-      "peak_rss_mb": 31.86,
+      "peak_rss_mb": 36.77,
+      "batch_size": 1,
+      "fixture": "multilingual",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|multilingual_b1": {
+      "throughput_mb_s": 10.673,
+      "throughput_ci_95_mb_s": [
+        9.665,
+        10.968
+      ],
+      "peak_rss_mb": 38.16,
       "batch_size": 1,
       "fixture": "multilingual",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|multilingual_b1": {
-      "throughput_mb_s": 35.74,
+      "throughput_mb_s": 18.793,
       "throughput_ci_95_mb_s": [
-        26.866,
-        36.197
+        15.13,
+        19.873
       ],
-      "peak_rss_mb": 32.69,
+      "peak_rss_mb": 39.5,
       "batch_size": 1,
       "fixture": "multilingual",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|multilingual_b1": {
-      "throughput_mb_s": 4.296,
+      "throughput_mb_s": 3.358,
       "throughput_ci_95_mb_s": [
-        3.824,
-        4.372
+        3.024,
+        3.418
       ],
-      "peak_rss_mb": 33.32,
+      "peak_rss_mb": 44.83,
       "batch_size": 1,
       "fixture": "multilingual",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|multilingual_b8": {
-      "throughput_mb_s": 0.047,
+      "throughput_mb_s": 2.271,
       "throughput_ci_95_mb_s": [
-        0.044,
-        0.082
+        2.152,
+        2.324
       ],
-      "peak_rss_mb": 31.91,
+      "peak_rss_mb": 36.81,
+      "batch_size": 8,
+      "fixture": "multilingual",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|multilingual_b8": {
+      "throughput_mb_s": 2.708,
+      "throughput_ci_95_mb_s": [
+        1.556,
+        3.23
+      ],
+      "peak_rss_mb": 41.2,
       "batch_size": 8,
       "fixture": "multilingual",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|multilingual_b8": {
-      "throughput_mb_s": 7.537,
+      "throughput_mb_s": 5.206,
       "throughput_ci_95_mb_s": [
-        5.313,
-        11.029
+        4.406,
+        5.552
       ],
-      "peak_rss_mb": 34.21,
+      "peak_rss_mb": 40.26,
       "batch_size": 8,
       "fixture": "multilingual",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|multilingual_b8": {
-      "throughput_mb_s": 6.043,
+      "throughput_mb_s": 2.188,
       "throughput_ci_95_mb_s": [
-        4.427,
-        7.637
+        1.756,
+        3.02
       ],
-      "peak_rss_mb": 38.58,
+      "peak_rss_mb": 45.42,
       "batch_size": 8,
       "fixture": "multilingual",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|multilingual_b32": {
-      "throughput_mb_s": 0.045,
+      "throughput_mb_s": 1.961,
       "throughput_ci_95_mb_s": [
-        0.042,
-        0.046
+        1.331,
+        2.347
       ],
-      "peak_rss_mb": 32.16,
+      "peak_rss_mb": 38.02,
+      "batch_size": 32,
+      "fixture": "multilingual",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|multilingual_b32": {
+      "throughput_mb_s": 3.653,
+      "throughput_ci_95_mb_s": [
+        2.606,
+        3.882
+      ],
+      "peak_rss_mb": 41.47,
       "batch_size": 32,
       "fixture": "multilingual",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|multilingual_b32": {
-      "throughput_mb_s": 33.205,
+      "throughput_mb_s": 8.108,
       "throughput_ci_95_mb_s": [
-        23.013,
-        35.839
+        7.411,
+        8.529
       ],
-      "peak_rss_mb": 35.01,
+      "peak_rss_mb": 42.98,
       "batch_size": 32,
       "fixture": "multilingual",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|multilingual_b32": {
-      "throughput_mb_s": 9.286,
+      "throughput_mb_s": 3.186,
       "throughput_ci_95_mb_s": [
-        8.446,
-        11.504
+        2.875,
+        3.41
       ],
-      "peak_rss_mb": 41.65,
+      "peak_rss_mb": 46.94,
       "batch_size": 32,
       "fixture": "multilingual",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|multilingual_b128": {
-      "throughput_mb_s": 0.042,
+      "throughput_mb_s": 1.739,
       "throughput_ci_95_mb_s": [
-        0.041,
-        0.045
+        1.53,
+        2.164
       ],
-      "peak_rss_mb": 33.75,
+      "peak_rss_mb": 39.82,
+      "batch_size": 128,
+      "fixture": "multilingual",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|multilingual_b128": {
+      "throughput_mb_s": 4.549,
+      "throughput_ci_95_mb_s": [
+        3.786,
+        5.401
+      ],
+      "peak_rss_mb": 43.47,
       "batch_size": 128,
       "fixture": "multilingual",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|multilingual_b128": {
-      "throughput_mb_s": 44.481,
+      "throughput_mb_s": 14.108,
       "throughput_ci_95_mb_s": [
-        37.352,
-        53.209
+        12.636,
+        16.468
       ],
-      "peak_rss_mb": 37.82,
+      "peak_rss_mb": 49.29,
       "batch_size": 128,
       "fixture": "multilingual",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|multilingual_b128": {
-      "throughput_mb_s": 12.609,
+      "throughput_mb_s": 3.211,
       "throughput_ci_95_mb_s": [
-        10.824,
-        13.369
+        3.054,
+        3.329
       ],
-      "peak_rss_mb": 49.02,
+      "peak_rss_mb": 51.39,
       "batch_size": 128,
       "fixture": "multilingual",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|source_code_b1": {
-      "throughput_mb_s": 1.097,
+      "throughput_mb_s": 2.752,
       "throughput_ci_95_mb_s": [
-        0.981,
-        1.245
+        2.589,
+        2.774
       ],
-      "peak_rss_mb": 31.63,
+      "peak_rss_mb": 36.78,
+      "batch_size": 1,
+      "fixture": "source_code",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|source_code_b1": {
+      "throughput_mb_s": 8.208,
+      "throughput_ci_95_mb_s": [
+        7.302,
+        8.602
+      ],
+      "peak_rss_mb": 38.14,
       "batch_size": 1,
       "fixture": "source_code",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|source_code_b1": {
-      "throughput_mb_s": 22.227,
+      "throughput_mb_s": 21.299,
       "throughput_ci_95_mb_s": [
-        18.919,
-        22.321
+        17.382,
+        21.777
       ],
-      "peak_rss_mb": 32.73,
+      "peak_rss_mb": 39.56,
       "batch_size": 1,
       "fixture": "source_code",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|source_code_b1": {
-      "throughput_mb_s": 3.236,
+      "throughput_mb_s": 2.39,
       "throughput_ci_95_mb_s": [
-        2.325,
-        3.291
+        2.224,
+        2.466
       ],
-      "peak_rss_mb": 33.76,
+      "peak_rss_mb": 44.96,
       "batch_size": 1,
       "fixture": "source_code",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|source_code_b8": {
-      "throughput_mb_s": 1.165,
+      "throughput_mb_s": 2.762,
       "throughput_ci_95_mb_s": [
-        1.131,
-        1.233
+        2.49,
+        2.852
       ],
-      "peak_rss_mb": 31.74,
+      "peak_rss_mb": 36.86,
+      "batch_size": 8,
+      "fixture": "source_code",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|source_code_b8": {
+      "throughput_mb_s": 3.358,
+      "throughput_ci_95_mb_s": [
+        1.72,
+        3.927
+      ],
+      "peak_rss_mb": 40.68,
       "batch_size": 8,
       "fixture": "source_code",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|source_code_b8": {
-      "throughput_mb_s": 12.469,
+      "throughput_mb_s": 6.963,
       "throughput_ci_95_mb_s": [
-        8.506,
-        12.947
+        5.377,
+        7.641
       ],
-      "peak_rss_mb": 34.63,
+      "peak_rss_mb": 40.86,
       "batch_size": 8,
       "fixture": "source_code",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|source_code_b8": {
-      "throughput_mb_s": 6.319,
+      "throughput_mb_s": 2.206,
       "throughput_ci_95_mb_s": [
-        5.392,
-        6.786
+        1.47,
+        2.348
       ],
-      "peak_rss_mb": 39.09,
+      "peak_rss_mb": 45.64,
       "batch_size": 8,
       "fixture": "source_code",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|source_code_b32": {
-      "throughput_mb_s": 1.144,
+      "throughput_mb_s": 2.116,
       "throughput_ci_95_mb_s": [
-        1.07,
-        1.177
+        1.611,
+        2.326
       ],
-      "peak_rss_mb": 31.92,
+      "peak_rss_mb": 38.34,
+      "batch_size": 32,
+      "fixture": "source_code",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|source_code_b32": {
+      "throughput_mb_s": 3.247,
+      "throughput_ci_95_mb_s": [
+        2.753,
+        4.026
+      ],
+      "peak_rss_mb": 40.95,
       "batch_size": 32,
       "fixture": "source_code",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|source_code_b32": {
-      "throughput_mb_s": 24.663,
+      "throughput_mb_s": 11.982,
       "throughput_ci_95_mb_s": [
-        19.246,
-        28.628
+        11.457,
+        12.813
       ],
-      "peak_rss_mb": 38.02,
+      "peak_rss_mb": 43.76,
       "batch_size": 32,
       "fixture": "source_code",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|source_code_b32": {
-      "throughput_mb_s": 7.628,
+      "throughput_mb_s": 1.755,
       "throughput_ci_95_mb_s": [
-        6.418,
-        8.494
+        1.478,
+        2.286
       ],
-      "peak_rss_mb": 42.8,
+      "peak_rss_mb": 47.76,
       "batch_size": 32,
       "fixture": "source_code",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "uniqtoken|source_code_b128": {
-      "throughput_mb_s": 0.554,
+      "throughput_mb_s": 2.648,
       "throughput_ci_95_mb_s": [
-        0.53,
-        0.577
+        2.293,
+        2.734
       ],
-      "peak_rss_mb": 34.0,
+      "peak_rss_mb": 42.64,
+      "batch_size": 128,
+      "fixture": "source_code",
+      "repetitions": 7,
+      "iterations_per_rep": 5
+    },
+    "tiktoken|source_code_b128": {
+      "throughput_mb_s": 5.462,
+      "throughput_ci_95_mb_s": [
+        4.587,
+        5.54
+      ],
+      "peak_rss_mb": 44.01,
       "batch_size": 128,
       "fixture": "source_code",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "sentencepiece|source_code_b128": {
-      "throughput_mb_s": 35.49,
+      "throughput_mb_s": 18.565,
       "throughput_ci_95_mb_s": [
-        21.489,
-        38.581
+        16.759,
+        19.585
       ],
-      "peak_rss_mb": 42.6,
+      "peak_rss_mb": 51.53,
       "batch_size": 128,
       "fixture": "source_code",
       "repetitions": 7,
       "iterations_per_rep": 5
     },
     "tokenizers|source_code_b128": {
-      "throughput_mb_s": 9.665,
+      "throughput_mb_s": 2.234,
       "throughput_ci_95_mb_s": [
-        9.407,
-        9.882
+        2.026,
+        2.316
       ],
-      "peak_rss_mb": 52.74,
+      "peak_rss_mb": 56.65,
       "batch_size": 128,
       "fixture": "source_code",
       "repetitions": 7,

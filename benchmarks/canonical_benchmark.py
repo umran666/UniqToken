@@ -248,7 +248,9 @@ def train_tiktoken_artifacts(corpus: List[str], out_dir: Path, vocab_size: int =
     compiled = _re.compile(pat_str)
 
     # Represent UTF-8 bytes bijectively as latin-1 characters so BPETrainer merges raw byte sequences.
-    byte_chunks = [match.group(0).encode("utf-8").decode("latin-1") for doc in corpus for match in compiled.finditer(doc)]
+    byte_chunks = [
+        match.group(0).encode("utf-8").decode("latin-1") for doc in corpus for match in compiled.finditer(doc)
+    ]
     num_merges = vocab_size - min_vocab
     bpe = BPETrainer(
         target_vocab_size=None,

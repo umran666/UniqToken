@@ -190,11 +190,11 @@ def build_image() -> Any:
         .run_commands(
             f"cd {REMOTE_ROOT} && maturin build --release --locked -o /tmp/wheels "
             "&& pip install --no-deps --force-reinstall /tmp/wheels/*.whl "
-            "&& python -c \"import pathlib, shutil, sysconfig; "
+            '&& python -c "import pathlib, shutil, sysconfig; '
             "src = pathlib.Path(sysconfig.get_path('platlib')) / 'uniqtoken_core'; "
             f"dst = pathlib.Path('{REMOTE_ROOT}/uniqtoken_core'); "
             "[shutil.copy2(f, dst / f.name) for f in src.glob('*.so')]\" "
-            f"&& cd {REMOTE_ROOT} && python -c \"import uniqtoken_core; "
+            f'&& cd {REMOTE_ROOT} && python -c "import uniqtoken_core; '
             "assert hasattr(uniqtoken_core, 'rust_encode_text_native_batch')\"",
         )
     )

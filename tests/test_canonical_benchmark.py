@@ -36,6 +36,7 @@ from uniqtoken.tokenizer import CustomTokenizer
 
 ROOT = Path(__file__).resolve().parents[1]
 RECEIPTS_DIR = ROOT / "benchmarks" / "canonical" / "issue105"
+RECEIPTS_153_DIR = ROOT / "benchmarks" / "canonical" / "issue153"
 
 
 class CanonicalBenchmarkTests(unittest.TestCase):
@@ -226,6 +227,34 @@ class CanonicalBenchmarkTests(unittest.TestCase):
             clear=False,
         ):
             self.assertTrue(cb.is_git_dirty())
+
+    def test_issue153_receipts_and_manifest_integrity(self) -> None:
+        results_file = RECEIPTS_153_DIR / "results.json"
+        report_file = RECEIPTS_153_DIR / "REPORT.md"
+        manifest_file = RECEIPTS_153_DIR / "manifest.json"
+        self.assertTrue(results_file.is_file(), f"Missing {results_file}")
+        self.assertTrue(report_file.is_file(), f"Missing {report_file}")
+        self.assertTrue(manifest_file.is_file(), f"Missing {manifest_file}")
+
+        manifest_data = json.loads(manifest_file.read_text(encoding="utf-8"))
+        self.assertEqual(manifest_data.get("schema_version"), "1.0")
+        for filename, expected_hash in manifest_data.get("sha256", {}).items():
+            target_path = RECEIPTS_153_DIR / filename
+            self.assertTrue(target_path.is_file(), f"Missing {target_path}")
+            self.assertEqual(hashlib.sha256(target_path.read_bytes()).hexdigest(), expected_hash)
+
+        data = json.loads(results_file.read_text(encoding="utf-8"))
+        meta = data["metadata"]
+        self.assertEqual(meta["benchmark_issue"], 153)
+        self.assertTrue(meta["baselines"]["uniqtoken"]["native_active"])
+        self.assertIn("tiktoken_ranks", meta["artifact_hashes"])
+
+        summaries = data["summaries"]
+        for tok in ("uniqtoken", "tiktoken", "sentencepiece", "tokenizers"):
+            self.assertIn(tok, summaries)
+            self.assertGreater(summaries[tok]["overall_geomean_mb_s"], 0.0)
+
+        self.assertEqual(len(data["records"]), 80)  # 5 fixtures * 4 batch sizes * 4 tokenizers
 
 
 if __name__ == "__main__":
