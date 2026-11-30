@@ -27,6 +27,7 @@ Integrity constraints:
 from __future__ import annotations
 
 import argparse
+import base64
 import gc
 import hashlib
 import json
@@ -104,6 +105,9 @@ def sha256_file(path: Path) -> str:
 
 
 def get_git_commit() -> str:
+    env_commit = os.environ.get("UNIQTOKEN_GIT_COMMIT", "").strip()
+    if env_commit:
+        return env_commit
     try:
         res = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True)
         return res.stdout.strip()
@@ -112,6 +116,11 @@ def get_git_commit() -> str:
 
 
 def is_git_dirty() -> bool:
+    env_dirty = os.environ.get("UNIQTOKEN_GIT_DIRTY", "").strip().lower()
+    if env_dirty in ("1", "true", "yes"):
+        return True
+    if env_dirty in ("0", "false", "no"):
+        return False
     try:
         res = subprocess.run(
             ["git", "status", "--porcelain", "--untracked-files=no"],
@@ -143,21 +152,57 @@ def geomean(values: List[float]) -> float:
 # ---------------------------------------------------------------------------
 
 
+def probe_uniqtoken_engine() -> Tuple[bool, str]:
+    """Return ``(native_active, engine_description)`` for UniqToken's runtime."""
+    try:
+        import uniqtoken.tokenizer as tok_mod
+        from uniqtoken.tokenizer import CustomTokenizer
+
+        native_core = getattr(tok_mod, "_native_core", None)
+        if native_core is None or not hasattr(native_core, "rust_encode_text_native_batch"):
+            return False, "Python fallback (uniqtoken_core extension unavailable)"
+        tok = CustomTokenizer.train_from_corpus(
+            ["The quick brown fox"],
+            target_vocab_size=264,
+            min_frequency=1,
+            verbose=False,
+        )
+        if tok._native_pipeline_kwargs() is None or tok.model._get_rust_trie() is None:
+            return False, "Python fallback (native pipeline inactive for canonical config)"
+        return True, "Rust native core (uniqtoken_core, fused pipeline)"
+    except Exception as exc:
+        return False, f"Python fallback ({exc})"
+
+
 def check_baseline_availability() -> Dict[str, Dict[str, Any]]:
     """Checks baseline package availability with fail-loud policy."""
-    availability = {}
+    availability: Dict[str, Dict[str, Any]] = {}
 
     # UniqToken
     try:
         import uniqtoken
 
+        native_active, engine_desc = probe_uniqtoken_engine()
         availability["uniqtoken"] = {
             "available": True,
             "version": getattr(uniqtoken, "__version__", "1.0.0"),
-            "engine": "Python (native core uncompiled on Windows MSVC without link.exe)",
+            "engine": engine_desc,
+            "native_active": native_active,
         }
     except Exception as e:
         availability["uniqtoken"] = {"available": False, "error": str(e)}
+
+    # Tiktoken
+    try:
+        import tiktoken
+
+        availability["tiktoken"] = {
+            "available": True,
+            "version": getattr(tiktoken, "__version__", "unknown"),
+            "engine": "Tiktoken Rust CoreBPE",
+        }
+    except Exception as e:
+        availability["tiktoken"] = {"available": False, "error": str(e)}
 
     # SentencePiece
     try:
@@ -186,6 +231,74 @@ def check_baseline_availability() -> Dict[str, Dict[str, Any]]:
     return availability
 
 
+def train_tiktoken_artifacts(corpus: List[str], out_dir: Path, vocab_size: int = 400) -> Tuple[Path, Path]:
+    """Train a matched offline byte-level BPE ``tiktoken`` encoding on ``corpus``."""
+    import regex as _re
+
+    from uniqtoken.bpe_trainer import BPETrainer
+    from uniqtoken.tiktoken_adapter import TIKTOKEN_PATTERNS
+
+    special_tokens = ["<unk>", "<s>", "</s>"]
+    min_vocab = 256 + len(special_tokens)
+    if vocab_size < min_vocab:
+        raise ValueError(f"vocab_size must be >= {min_vocab} for 256 byte ranks + specials, got {vocab_size}")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pat_str = TIKTOKEN_PATTERNS["cl100k_base"]
+    compiled = _re.compile(pat_str)
+
+    # Represent UTF-8 bytes bijectively as latin-1 characters so BPETrainer merges raw byte sequences.
+    byte_chunks = [match.group(0).encode("utf-8").decode("latin-1") for doc in corpus for match in compiled.finditer(doc)]
+    num_merges = vocab_size - min_vocab
+    bpe = BPETrainer(
+        target_vocab_size=None,
+        num_merges=num_merges,
+        special_tokens=special_tokens,
+        byte_fallback=False,
+    ).train(byte_chunks, verbose=False)
+
+    mergeable_ranks: Dict[bytes, int] = {bytes([b]): b for b in range(256)}
+    for (left_sym, right_sym), _ in sorted(bpe.merges.items(), key=lambda item: item[1]):
+        merged_bytes = (left_sym + right_sym).encode("latin-1")
+        if merged_bytes not in mergeable_ranks:
+            mergeable_ranks[merged_bytes] = len(mergeable_ranks)
+
+    next_id = len(mergeable_ranks)
+    special_map = {tok: next_id + idx for idx, tok in enumerate(special_tokens)}
+
+    ranks_path = out_dir / "ranks.tiktoken"
+    ranks_lines = [
+        f"{base64.b64encode(tok_bytes).decode('ascii')} {rank}\n"
+        for tok_bytes, rank in sorted(mergeable_ranks.items(), key=lambda item: item[1])
+    ]
+    ranks_path.write_text("".join(ranks_lines), encoding="utf-8")
+
+    config_path = out_dir / "config.json"
+    config = {
+        "name": f"uniqtoken_canonical_{vocab_size}",
+        "pat_str": pat_str,
+        "special_tokens": special_map,
+    }
+    config_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+    return ranks_path, config_path
+
+
+def load_tiktoken_encoding(model_dir: Path) -> Any:
+    """Load the matched offline ``tiktoken.Encoding`` from ``model_dir``."""
+    import tiktoken
+
+    from uniqtoken.tiktoken_adapter import load_tiktoken_ranks
+
+    config = json.loads((model_dir / "config.json").read_text(encoding="utf-8"))
+    ranks = load_tiktoken_ranks(model_dir / "ranks.tiktoken")
+    return tiktoken.Encoding(
+        name=config["name"],
+        pat_str=config["pat_str"],
+        mergeable_ranks=ranks,
+        special_tokens=config["special_tokens"],
+    )
+
+
 def train_canonical_artifacts(artifacts_dir: Path) -> Dict[str, Path]:
     """Trains and serializes identical-corpus tokenizer artifacts."""
     artifacts_dir.mkdir(parents=True, exist_ok=True)
@@ -205,7 +318,13 @@ def train_canonical_artifacts(artifacts_dir: Path) -> Dict[str, Path]:
         tok.save(uniq_dir)
     paths["uniqtoken"] = uniq_dir
 
-    # 2. SentencePiece
+    # 2. Tiktoken (matched 400-piece offline byte-level BPE)
+    tiktoken_dir = artifacts_dir / "tiktoken_model"
+    if not (tiktoken_dir / "ranks.tiktoken").is_file() or not (tiktoken_dir / "config.json").is_file():
+        train_tiktoken_artifacts(corpus, tiktoken_dir, vocab_size=400)
+    paths["tiktoken"] = tiktoken_dir
+
+    # 3. SentencePiece
     spm_prefix = artifacts_dir / "spm"
     spm_model = artifacts_dir / "spm.model"
     if not spm_model.is_file():
@@ -221,7 +340,7 @@ def train_canonical_artifacts(artifacts_dir: Path) -> Dict[str, Path]:
         )
     paths["sentencepiece"] = spm_model
 
-    # 3. HuggingFace Tokenizers
+    # 4. HuggingFace Tokenizers
     hf_path = artifacts_dir / "hf_tokenizer.json"
     if not hf_path.is_file():
         from tokenizers import Tokenizer, models, pre_tokenizers, trainers
@@ -360,6 +479,27 @@ def run_worker_cell(
 
         def decode_fn(ids):
             return tok.decode_batch(ids) if batch_size > 1 else [tok.decode(ids[0])]
+
+    elif tokenizer_name == "tiktoken":
+        enc = load_tiktoken_encoding(Path(model_path))
+        normalized_bytes = sum(len(t.encode("utf-8")) for t in texts)
+
+        def encode_fn():
+            return (
+                enc.encode_batch(texts, allowed_special="all", num_threads=1)
+                if batch_size > 1
+                else [enc.encode(texts[0], allowed_special="all")]
+            )
+
+        def get_ids_fn():
+            return encode_fn()
+
+        def decode_fn(ids):
+            return (
+                enc.decode_batch(ids, num_threads=1)
+                if batch_size > 1
+                else [enc.decode(ids[0]) if isinstance(ids[0], list) else enc.decode(ids)]
+            )
 
     elif tokenizer_name == "sentencepiece":
         import sentencepiece as spm
@@ -505,26 +645,33 @@ def execute_canonical_benchmark(
     iterations: int = 5,
     workers: int = 1,
     build_mode: str = "release",
+    allow_python_fallback: bool = False,
+    benchmark_issue: int = 153,
 ) -> Tuple[Dict[str, Any], str]:
-    output_dir.mkdir(parents=True, exist_ok=True)
-    artifacts_dir = output_dir / "artifacts"
-    artifact_paths = train_canonical_artifacts(artifacts_dir)
-
-    # 1. Parity gate
-    print("Running exact parity gate...")
-    run_parity_gate(artifact_paths["uniqtoken"])
-
-    # 2. Check baselines
+    # 1. Check baselines and native-core guard first (fail-fast)
     baselines = check_baseline_availability()
     for name, b_info in baselines.items():
         if not b_info.get("available"):
             raise RuntimeError(f"Fail-loud check: baseline {name} is unavailable: {b_info.get('error')}")
+    if build_mode == "release" and not allow_python_fallback and not baselines["uniqtoken"].get("native_active"):
+        raise RuntimeError(
+            "Fail-loud native check: release canonical benchmark requires active Rust native core "
+            f"({baselines['uniqtoken'].get('engine')}). Pass --allow-python-fallback to override."
+        )
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    artifacts_dir = output_dir / "artifacts"
+    artifact_paths = train_canonical_artifacts(artifacts_dir)
+
+    # 2. Parity gate
+    print("Running exact parity gate...")
+    run_parity_gate(artifact_paths["uniqtoken"])
 
     # 3. Metadata
     vm = psutil.virtual_memory()
     metadata = {
         "schema_version": "1.0",
-        "benchmark_issue": 105,
+        "benchmark_issue": benchmark_issue,
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "git_commit": get_git_commit(),
         "git_dirty": is_git_dirty(),
@@ -561,6 +708,7 @@ def execute_canonical_benchmark(
             "corpus": sha256_file(artifacts_dir / "corpus.txt"),
             "uniqtoken_tokenizer_json": sha256_file(artifacts_dir / "uniqtoken_model" / "tokenizer.json"),
             "uniqtoken_binary": sha256_file(artifacts_dir / "uniqtoken_model" / "tokenizer.uniqtok"),
+            "tiktoken_ranks": sha256_file(artifacts_dir / "tiktoken_model" / "ranks.tiktoken"),
             "sentencepiece_model": sha256_file(artifacts_dir / "spm.model"),
             "tokenizers_json": sha256_file(artifacts_dir / "hf_tokenizer.json"),
         },
@@ -570,7 +718,7 @@ def execute_canonical_benchmark(
     # 4. Workload matrix execution
     print("Executing workload matrix across tokenizers, fixtures, and batch sizes...")
     records = []
-    tokenizers = ["uniqtoken", "sentencepiece", "tokenizers"]
+    tokenizers = ["uniqtoken", "tiktoken", "sentencepiece", "tokenizers"]
 
     for fix_name, fix_text in FIXTURES.items():
         for b_size in BATCH_SIZES:
@@ -656,9 +804,10 @@ def generate_canonical_report(results: Dict[str, Any]) -> str:
     sums = results["summaries"]
     records = results["records"]
     ledger = results["optimization_evidence_ledger"]
+    issue_num = meta.get("benchmark_issue", 153)
 
     lines = [
-        "# Canonical End-to-End Tokenizer Benchmark Report (Issue #105)",
+        f"# Canonical End-to-End Tokenizer Benchmark Report (Issue #{issue_num})",
         "",
         "## 1. Hardware, Environment & Worker Fingerprint",
         "",
@@ -712,7 +861,7 @@ def generate_canonical_report(results: Dict[str, Any]) -> str:
     lines.extend(
         [
             "",
-            "\\* *Note: tokens/s is segmentation-dependent; models with smaller vocabulary or higher subword fragmentation produce higher token counts for identical text.*",
+            "\\* *Note: tokens/s is segmentation-dependent; models with smaller vocabulary or higher subword fragmentation produce higher token counts for identical text. `tiktoken` encodes directly to integer token IDs (`num_threads=1`), whereas `uniqtoken`, `sentencepiece`, and `tokenizers` materialize token strings in the encode cell.*",
             "",
             "## 4. Upstream Optimization Evidence Ledger (#95 to #104)",
             "",
@@ -748,7 +897,7 @@ def generate_canonical_report(results: Dict[str, Any]) -> str:
             "",
             "## 6. Acceptance Criteria Status",
             "",
-            "- [x] **One documented CLI command**: `python -m benchmarks.canonical_benchmark --output benchmarks/canonical/issue105`.",
+            f"- [x] **One documented CLI command**: `python -m benchmarks.canonical_benchmark --output benchmarks/canonical/issue{issue_num}`.",
             "- [x] **Machine-readable, versioned JSON output**: Emitted to `results.json` (`schema_version: 1.0`).",
             "- [x] **Human-readable comparison table**: Provided in section 2 and section 3.",
             "- [x] **Benchmark input/configuration/result artifact hashes**: Cryptographically verified in metadata and `manifest.json`.",
@@ -770,12 +919,14 @@ def generate_canonical_report(results: Dict[str, Any]) -> str:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=Path("benchmarks/canonical/issue105"))
+    parser.add_argument("--output", type=Path, default=Path("benchmarks/canonical/issue153"))
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--repetitions", type=int, default=7)
     parser.add_argument("--iterations", type=int, default=5)
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--build-mode", choices=("release", "debug"), default="release")
+    parser.add_argument("--allow-python-fallback", action="store_true")
+    parser.add_argument("--benchmark-issue", type=int, default=153)
 
     # Worker dispatch flags
     parser.add_argument("--worker-cell", action="store_true")
@@ -794,7 +945,7 @@ def main():
         )
         return
 
-    print(f"Starting Canonical Tokenizer Benchmark (Issue #105)... Output: {args.output}")
+    print(f"Starting Canonical Tokenizer Benchmark (Issue #{args.benchmark_issue})... Output: {args.output}")
     results, report = execute_canonical_benchmark(
         args.output,
         warmup=args.warmup,
@@ -802,6 +953,8 @@ def main():
         iterations=args.iterations,
         workers=args.workers,
         build_mode=args.build_mode,
+        allow_python_fallback=args.allow_python_fallback,
+        benchmark_issue=args.benchmark_issue,
     )
     print(f"Canonical benchmark completed successfully! Receipts written to {args.output}")
 

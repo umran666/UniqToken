@@ -11,12 +11,27 @@ Verifies:
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import math
+import os
+import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from benchmarks.canonical_benchmark import geomean, reference_raw_spans, run_parity_gate
+import benchmarks.canonical_benchmark as cb
+from benchmarks.canonical_benchmark import (
+    FIXTURES,
+    geomean,
+    load_tiktoken_encoding,
+    probe_uniqtoken_engine,
+    reference_raw_spans,
+    run_parity_gate,
+    run_worker_cell,
+    train_tiktoken_artifacts,
+)
 from uniqtoken.tokenizer import CustomTokenizer
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -125,6 +140,82 @@ class CanonicalBenchmarkTests(unittest.TestCase):
             self.assertGreater(r["encode_p50_ms"], 0.0)
             self.assertGreater(r["decode_p50_ms"], 0.0)
             self.assertGreater(r["peak_rss_mb"], 0.0)
+
+    def test_train_and_load_tiktoken_artifacts_multilingual(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            model_dir = Path(tmp) / "tiktoken_model"
+            ranks_path, config_path = train_tiktoken_artifacts(
+                list(FIXTURES.values()) * 3,
+                model_dir,
+                vocab_size=400,
+            )
+            self.assertTrue(ranks_path.is_file())
+            self.assertTrue(config_path.is_file())
+
+            enc = load_tiktoken_encoding(model_dir)
+            self.assertEqual(enc.n_vocab, 400)
+            for b in range(256):
+                self.assertEqual(enc._mergeable_ranks[bytes([b])], b)
+
+            for name, text in FIXTURES.items():
+                ids = enc.encode(text, allowed_special="all")
+                self.assertGreater(len(ids), 0, msg=f"empty encoding for {name}")
+                self.assertEqual(enc.decode(ids), text, msg=f"round-trip mismatch for {name}")
+
+    def test_tiktoken_worker_cell_single_and_batch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            model_dir = Path(tmp) / "tiktoken_model"
+            train_tiktoken_artifacts(list(FIXTURES.values()) * 3, model_dir, vocab_size=400)
+
+            for batch in ([FIXTURES["short"]], [FIXTURES["short"]] * 4):
+                stdout = io.StringIO()
+                stdin = io.StringIO(json.dumps(batch))
+                with mock.patch.object(sys, "stdin", stdin), mock.patch.object(sys, "stdout", stdout):
+                    run_worker_cell("tiktoken", str(model_dir), warmup=1, repetitions=2, iterations=1)
+                payload = json.loads(stdout.getvalue().strip().splitlines()[-1])
+                self.assertEqual(payload["tokenizer"], "tiktoken")
+                self.assertEqual(payload["batch_size"], len(batch))
+                self.assertGreater(payload["throughput_mb_s"], 0.0)
+                self.assertGreater(payload["decode_p50_ms"], 0.0)
+                self.assertGreater(payload["tokens"], 0)
+
+    def test_execute_canonical_benchmark_rejects_python_fallback_in_release(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                mock.patch.object(
+                    cb,
+                    "probe_uniqtoken_engine",
+                    return_value=(False, "Python fallback (uniqtoken_core unavailable)"),
+                ),
+            ):
+                active, engine = cb.probe_uniqtoken_engine()
+                self.assertFalse(active)
+                self.assertIn("Python", engine)
+                with self.assertRaisesRegex(RuntimeError, "native"):
+                    cb.execute_canonical_benchmark(
+                        Path(tmp) / "out",
+                        warmup=1,
+                        repetitions=1,
+                        iterations=1,
+                        build_mode="release",
+                        allow_python_fallback=False,
+                    )
+
+    def test_git_commit_env_override(self) -> None:
+        fake_sha = "a" * 40
+        with mock.patch.dict(
+            os.environ,
+            {"UNIQTOKEN_GIT_COMMIT": fake_sha, "UNIQTOKEN_GIT_DIRTY": "0"},
+            clear=False,
+        ):
+            self.assertEqual(cb.get_git_commit(), fake_sha)
+            self.assertFalse(cb.is_git_dirty())
+        with mock.patch.dict(
+            os.environ,
+            {"UNIQTOKEN_GIT_COMMIT": fake_sha, "UNIQTOKEN_GIT_DIRTY": "1"},
+            clear=False,
+        ):
+            self.assertTrue(cb.is_git_dirty())
 
 
 if __name__ == "__main__":
