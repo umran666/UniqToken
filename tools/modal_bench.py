@@ -50,6 +50,47 @@ IGNORE_DIR_NAMES = frozenset(
     }
 )
 IGNORE_SUFFIXES = frozenset({".pyd", ".so", ".dylib", ".dll", ".whl", ".pyc", ".pyo", ".log"})
+MODAL_IGNORE_PATTERNS: Tuple[str, ...] = (
+    ".git",
+    ".venv",
+    "venv",
+    "env",
+    "target",
+    "**/target",
+    "artifacts",
+    "build",
+    "dist",
+    "publish-dist",
+    "saved_model",
+    "perf-gate",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".pytest_cache",
+    ".hypothesis",
+    "__pycache__",
+    "**/__pycache__",
+    ".workbuddy-ai",
+    ".zcode",
+    "docs/playground/pkg",
+    "*.egg-info",
+    "**/*.egg-info",
+    "*.pyd",
+    "**/*.pyd",
+    "*.so",
+    "**/*.so",
+    "*.dylib",
+    "**/*.dylib",
+    "*.dll",
+    "**/*.dll",
+    "*.whl",
+    "**/*.whl",
+    "*.pyc",
+    "**/*.pyc",
+    "*.pyo",
+    "**/*.pyo",
+    "*.log",
+    "**/*.log",
+)
 CANONICAL_RECEIPT_FILES = ("results.json", "REPORT.md", "manifest.json")
 
 
@@ -145,7 +186,7 @@ def build_image() -> Any:
             "'tokenizers>=0.22.0' 'tiktoken>=0.7.0' 'pytest>=7.0.0' 'hypothesis>=6.0.0' "
             "'tqdm>=4.65.0' 'jinja2>=3.1'",
         )
-        .add_local_dir(ROOT, remote_path=REMOTE_ROOT, copy=True, ignore=should_ignore_path)
+        .add_local_dir(ROOT, remote_path=REMOTE_ROOT, copy=True, ignore=list(MODAL_IGNORE_PATTERNS))
         .run_commands(
             f"cd {REMOTE_ROOT} && maturin develop --release --locked --manifest-path crates/uniqtoken_core/Cargo.toml",
         )
