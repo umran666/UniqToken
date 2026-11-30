@@ -163,7 +163,7 @@ def probe_uniqtoken_engine() -> Tuple[bool, str]:
             return False, "Python fallback (uniqtoken_core extension unavailable)"
         tok = CustomTokenizer.train_from_corpus(
             ["The quick brown fox"],
-            target_vocab_size=264,
+            target_vocab_size=320,
             min_frequency=1,
             verbose=False,
         )

@@ -179,6 +179,16 @@ class CanonicalBenchmarkTests(unittest.TestCase):
                 self.assertGreater(payload["decode_p50_ms"], 0.0)
                 self.assertGreater(payload["tokens"], 0)
 
+    def test_probe_uniqtoken_engine_returns_valid_tuple(self) -> None:
+        active, desc = cb.probe_uniqtoken_engine()
+        self.assertIsInstance(active, bool)
+        self.assertIsInstance(desc, str)
+        self.assertTrue(desc)
+        if active:
+            self.assertIn("Rust", desc)
+        else:
+            self.assertIn("Python", desc)
+
     def test_execute_canonical_benchmark_rejects_python_fallback_in_release(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with (
