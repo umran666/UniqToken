@@ -54,7 +54,7 @@ Add tests in `tests/test_canonical_benchmark.py`:
 
 - [ ] **Step 2: Run the new tests to confirm they fail**
 
-Run: `C:\Users\shaik\AppData\Local\Programs\Python\Python310\python.exe -m unittest tests.test_canonical_benchmark -v`  
+Run: `python -m unittest tests.test_canonical_benchmark -v`  
 Expected: FAIL with `ImportError` / missing `train_tiktoken_artifacts`, `load_tiktoken_encoding`, `probe_uniqtoken_engine`.
 
 - [ ] **Step 3: Implement `probe_uniqtoken_engine`, git env overrides, and `tiktoken` training/loading/worker support in `benchmarks/canonical_benchmark.py`**
@@ -73,7 +73,7 @@ Implement cleanly:
 - [ ] **Step 4: Run `tests.test_canonical_benchmark` and `tests.test_canonical_gate` locally**
 
 Run:
-`C:\Users\shaik\AppData\Local\Programs\Python\Python310\python.exe -m unittest tests.test_canonical_benchmark tests.test_canonical_gate -v`  
+`python -m unittest tests.test_canonical_benchmark tests.test_canonical_gate -v`  
 Expected: PASS (all existing `#105`/`#106` tests + new Task 1 tests).
 
 - [ ] **Step 5: Commit Task 1**
@@ -105,7 +105,7 @@ Add `/benchmarks/canonical/issue153/** -text whitespace=cr-at-eol` right after `
 
 - [ ] **Step 3: Validate YAML syntax & workflow lint**
 
-Run: `C:\Users\shaik\AppData\Local\Programs\Python\Python310\python.exe -m ruff check benchmarks/canonical_benchmark.py tests/test_canonical_benchmark.py`  
+Run: `python -m ruff check benchmarks/canonical_benchmark.py tests/test_canonical_benchmark.py`  
 Expected: exit code `0`.
 
 - [ ] **Step 4: Commit Task 2**
@@ -140,7 +140,7 @@ Test without touching Modal network:
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `C:\Users\shaik\AppData\Local\Programs\Python\Python310\python.exe -m unittest tests.test_modal_bench -v`  
+Run: `python -m unittest tests.test_modal_bench -v`  
 Expected: FAIL with `ModuleNotFoundError: No module named 'tools.modal_bench'`.
 
 - [ ] **Step 3: Implement `tools/modal_bench.py`**
@@ -154,8 +154,8 @@ Key implementation details:
 - [ ] **Step 4: Run `tests.test_modal_bench`, Ruff, and Mypy locally**
 
 Run:
-`C:\Users\shaik\AppData\Local\Programs\Python\Python310\python.exe -m unittest tests.test_modal_bench -v`  
-`C:\Users\shaik\AppData\Local\Programs\Python\Python310\python.exe -m ruff check tools/modal_bench.py tests/test_modal_bench.py`  
+`python -m unittest tests.test_modal_bench -v`  
+`python -m ruff check tools/modal_bench.py tests/test_modal_bench.py`  
 Expected: PASS, exit code `0`.
 
 - [ ] **Step 5: Commit Task 3**
@@ -183,14 +183,14 @@ git commit -m "feat(tools): add reusable Modal CPU Rust-build and benchmark runn
 - [ ] **Step 1: Execute Modal CPU `canonical` run**
 
 Run via Modal CPU:
-`C:\Users\shaik\AppData\Local\Programs\Python\Python310\python.exe -m modal run tools/modal_bench.py --mode canonical --output benchmarks/canonical/issue153`  
+`python -m modal run tools/modal_bench.py --mode canonical --output benchmarks/canonical/issue153`  
 Expected: Modal builds `uniqtoken_core` in `--release`, passes `run_parity_gate` + native-core check, runs all 80 cells (`uniqtoken`, `tiktoken`, `sentencepiece`, `tokenizers`), and writes `results.json`, `REPORT.md`, and `manifest.json` under `benchmarks/canonical/issue153/`.
 
 - [ ] **Step 2: Verify `results.json` provenance & regenerate `benchmarks/canonical/gate-baseline.json`**
 
 Check `metadata.baselines.uniqtoken.native_active == true`, `metadata.git_dirty == false`, `len(records) == 80`, and regenerate `gate-baseline.json`:
-`C:\Users\shaik\AppData\Local\Programs\Python\Python310\python.exe -m benchmarks.canonical_gate --write-baseline --results benchmarks/canonical/issue153/results.json --baseline benchmarks/canonical/gate-baseline.json`  
-`C:\Users\shaik\AppData\Local\Programs\Python\Python310\python.exe -m benchmarks.canonical_gate --results benchmarks/canonical/issue153/results.json --baseline benchmarks/canonical/gate-baseline.json --out artifacts/issue153_gate_check.json`  
+`python -m benchmarks.canonical_gate --write-baseline --results benchmarks/canonical/issue153/results.json --baseline benchmarks/canonical/gate-baseline.json`  
+`python -m benchmarks.canonical_gate --results benchmarks/canonical/issue153/results.json --baseline benchmarks/canonical/gate-baseline.json --out artifacts/issue153_gate_check.json`  
 Expected: `status == "pass"` and `provenance_verified == true`. (Delete `artifacts/issue153_gate_check.json` after verifying so untracked artifacts don't accumulate.)
 
 - [ ] **Step 3: Add receipt verification for `benchmarks/canonical/issue153/` in `tests/test_canonical_benchmark.py`**
@@ -200,12 +200,12 @@ Assert `benchmarks/canonical/issue153/{results.json, REPORT.md, manifest.json}` 
 - [ ] **Step 4: Run full verification locally & on Modal CPU**
 
 Run locally:
-`C:\Users\shaik\AppData\Local\Programs\Python\Python310\python.exe -m unittest tests.test_canonical_benchmark tests.test_canonical_gate tests.test_modal_bench -v`  
-`C:\Users\shaik\AppData\Local\Programs\Python\Python310\python.exe -m ruff check .`  
-`C:\Users\shaik\AppData\Local\Programs\Python\Python310\python.exe -m mypy uniqtoken`  
+`python -m unittest tests.test_canonical_benchmark tests.test_canonical_gate tests.test_modal_bench -v`  
+`python -m ruff check .`  
+`python -m mypy uniqtoken`  
 Run on Modal CPU:
-`C:\Users\shaik\AppData\Local\Programs\Python\Python310\python.exe -m modal run tools/modal_bench.py --mode pytest`  
-`C:\Users\shaik\AppData\Local\Programs\Python\Python310\python.exe -m modal run tools/modal_bench.py --mode cargo-test`  
+`python -m modal run tools/modal_bench.py --mode pytest`  
+`python -m modal run tools/modal_bench.py --mode cargo-test`  
 Expected: All pass cleanly.
 
 - [ ] **Step 5: Commit receipts & baseline, verify `git status`, and prepare PR**

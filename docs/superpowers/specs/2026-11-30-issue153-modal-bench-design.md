@@ -11,7 +11,7 @@ UniqToken's existing canonical benchmark (`benchmarks/canonical/issue105/`) and 
 2. `benchmarks/canonical_benchmark.py` compares `uniqtoken`, `sentencepiece`, and Hugging Face `tokenizers`, omitting `tiktoken`.
 3. `benchmarks/canonical/gate-baseline.json` expired on `2026-11-07`.
 
-Meanwhile, the local development host is disk-constrained (`~11.8 GiB` free on `C:`), while Modal (`modal 1.5.5`, profile `shaikumran487`) is configured. Offloading Rust release compilation and benchmark execution to Modal Linux CPU containers keeps local storage free of `target/` artifacts and produces reproducible Linux receipts.
+Meanwhile, the local development host is disk-constrained (`~11.8 GiB` free on `C:`), while Modal (`modal 1.5.5`) is configured. Offloading Rust release compilation and benchmark execution to Modal Linux CPU containers keeps local storage free of `target/` artifacts and produces reproducible Linux receipts.
 
 ## Goals & Non-Goals
 

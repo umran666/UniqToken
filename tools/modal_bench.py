@@ -37,9 +37,7 @@ IGNORE_DIR_NAMES = frozenset(
         "artifacts",
         "build",
         "dist",
-        "publish-dist",
         "saved_model",
-        "perf-gate",
         ".mypy_cache",
         ".ruff_cache",
         ".pytest_cache",
@@ -47,20 +45,98 @@ IGNORE_DIR_NAMES = frozenset(
         "__pycache__",
         ".workbuddy-ai",
         ".zcode",
+        ".vscode",
+        ".cache",
+        "htmlcov",
     }
 )
-IGNORE_SUFFIXES = frozenset({".pyd", ".so", ".dylib", ".dll", ".whl", ".pyc", ".pyo", ".log"})
+# Root-anchored directories mirroring `.gitignore` `/dir/` entries.
+IGNORE_ROOT_DIRS = frozenset(
+    {
+        "data",
+        "datasets",
+        "corpora",
+        "checkpoints",
+        "models",
+        "lightning_logs",
+        "publish-dist",
+        "perf-gate",
+    }
+)
+# Exact filenames (typically credentials or local OS/coverage files) ignored at any depth.
+IGNORE_EXACT_FILENAMES = frozenset(
+    {
+        ".env",
+        "token.json",
+        "access-token.json",
+        "refresh-token.json",
+        ".coverage",
+        ".DS_Store",
+    }
+)
+# Suffixes matched case-insensitively on standard lowercase and ALL-CAPS variants (e.g. `.PYD`, `.PEM`).
+IGNORE_SUFFIXES = frozenset(
+    {
+        ".pyd",
+        ".so",
+        ".dylib",
+        ".dll",
+        ".whl",
+        ".pyc",
+        ".pyo",
+        ".class",
+        ".log",
+        ".pem",
+        ".p12",
+        ".key",
+        ".ckpt",
+        ".pt",
+        ".pth",
+        ".safetensors",
+        ".onnx",
+        ".npy",
+        ".npz",
+        ".swp",
+        ".swo",
+    }
+)
+_IGNORE_SUFFIXES_CI = frozenset({*IGNORE_SUFFIXES, *(s.upper() for s in IGNORE_SUFFIXES)})
 
 
 def _build_modal_ignore_patterns() -> Tuple[str, ...]:
-    """Derive Modal ``FilePatternMatcher`` patterns from the canonical ignore rules."""
+    """Derive Modal ``FilePatternMatcher`` patterns from ``should_ignore_path`` rules."""
     patterns: List[str] = []
     for name in sorted(IGNORE_DIR_NAMES):
         patterns.extend((name, f"{name}/**", f"**/{name}", f"**/{name}/**"))
-    patterns.extend(("*.egg-info", "*.egg-info/**", "**/*.egg-info", "**/*.egg-info/**"))
-    for suffix in sorted(IGNORE_SUFFIXES):
+    for name in sorted(IGNORE_ROOT_DIRS):
+        patterns.extend((name, f"{name}/**"))
+    for name in sorted(IGNORE_EXACT_FILENAMES):
+        patterns.extend((name, f"**/{name}"))
+    # Credential & bytecode filename globs mirroring `.gitignore` (preserving `.env.example`).
+    patterns.extend(
+        (
+            ".env.*",
+            "**/.env.*",
+            "!.env.example",
+            "!**/.env.example",
+            "credentials*.json",
+            "**/credentials*.json",
+            "secrets*.json",
+            "**/secrets*.json",
+            "*$py.class",
+            "**/*$py.class",
+            "*.egg-info",
+            "*.egg-info/**",
+            "**/*.egg-info",
+            "**/*.egg-info/**",
+            "crates/**/pkg",
+            "crates/**/pkg/**",
+            "docs/playground/pkg",
+            "docs/playground/pkg/**",
+        )
+    )
+    for suffix in sorted(_IGNORE_SUFFIXES_CI):
         patterns.extend((f"*{suffix}", f"**/*{suffix}"))
-    patterns.extend(("docs/playground/pkg", "docs/playground/pkg/**"))
     return tuple(patterns)
 
 
@@ -71,9 +147,24 @@ CANONICAL_RECEIPT_FILES = ("results.json", "REPORT.md", "manifest.json")
 def should_ignore_path(rel_path: Path) -> bool:
     """Return True when ``rel_path`` should be excluded from Modal container staging."""
     parts = rel_path.parts
+    if not parts:
+        return False
+    if parts[0] in IGNORE_ROOT_DIRS:
+        return True
     if any(part in IGNORE_DIR_NAMES or part.endswith(".egg-info") for part in parts):
         return True
-    if rel_path.suffix.lower() in IGNORE_SUFFIXES:
+    name = parts[-1]
+    if name in IGNORE_EXACT_FILENAMES:
+        return True
+    if name.startswith(".env.") and name != ".env.example":
+        return True
+    if (name.startswith("credentials") or name.startswith("secrets")) and name.endswith(".json"):
+        return True
+    if name.endswith("$py.class"):
+        return True
+    if rel_path.suffix in _IGNORE_SUFFIXES_CI:
+        return True
+    if len(parts) >= 3 and parts[0] == "crates" and "pkg" in parts[1:]:
         return True
     if len(parts) >= 3 and parts[:3] == ("docs", "playground", "pkg"):
         return True
@@ -115,19 +206,57 @@ def build_remote_command(
 
 
 def materialize_receipts(output_dir: Path, files: Mapping[str, bytes]) -> List[Path]:
-    """Write returned receipt payloads atomically into ``output_dir``."""
+    """Write returned receipt payloads into ``output_dir``, replacing ``manifest.json`` last."""
     output_dir.mkdir(parents=True, exist_ok=True)
-    written: List[Path] = []
+    validated: List[Tuple[str, bytes]] = []
     for rel_name, content in files.items():
         safe_name = Path(rel_name).name
-        if safe_name != rel_name:
+        if not rel_name or rel_name in {".", ".."} or safe_name != rel_name:
             raise ValueError(f"Unsafe receipt filename: {rel_name!r}")
-        dest = output_dir / safe_name
-        tmp = output_dir / f".{safe_name}.tmp"
-        tmp.write_bytes(content)
+        validated.append((safe_name, content))
+
+    staged: List[Tuple[Path, Path]] = []
+    try:
+        for safe_name, content in validated:
+            dest = output_dir / safe_name
+            tmp = output_dir / f".{safe_name}.tmp"
+            tmp.write_bytes(content)
+            staged.append((tmp, dest))
+    except Exception:
+        for tmp, _ in staged:
+            tmp.unlink(missing_ok=True)
+        for safe_name, _ in validated:
+            (output_dir / f".{safe_name}.tmp").unlink(missing_ok=True)
+        raise
+
+    ordered = [pair for pair in staged if pair[1].name != "manifest.json"] + [
+        pair for pair in staged if pair[1].name == "manifest.json"
+    ]
+    written: List[Path] = []
+    for tmp, dest in ordered:
         tmp.replace(dest)
         written.append(dest)
     return written
+
+
+def _parse_git_status_dirty(porcelain_z: bytes) -> bool:
+    """Return True if NUL-delimited ``git status`` shows tracked changes or staged untracked files."""
+    if not porcelain_z:
+        return False
+    tokens = porcelain_z.decode("utf-8", errors="replace").split("\0")
+    i = 0
+    while i < len(tokens):
+        entry = tokens[i]
+        i += 1
+        if not entry or len(entry) < 4:
+            continue
+        status = entry[:2]
+        rel_path = entry[3:]
+        if status != "??":
+            return True
+        if not should_ignore_path(Path(rel_path)):
+            return True
+    return False
 
 
 def _local_git_state() -> Tuple[str, bool]:
@@ -140,13 +269,12 @@ def _local_git_state() -> Tuple[str, bool]:
         pass
     try:
         res = subprocess.run(
-            ["git", "status", "--porcelain", "--untracked-files=no"],
+            ["git", "status", "--porcelain=v1", "-z", "-uall"],
             cwd=ROOT,
             capture_output=True,
-            text=True,
             check=True,
         )
-        dirty = bool(res.stdout.strip())
+        dirty = _parse_git_status_dirty(res.stdout)
     except Exception:
         pass
     return commit, dirty

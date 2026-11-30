@@ -1,4 +1,4 @@
-"""Canonical End-to-End Tokenizer Benchmark (Issue #105).
+"""Canonical End-to-End Tokenizer Benchmark (Issues #105 / #153).
 
 Consolidates proven measurement methodology from #95 through #104 into a unified,
 reproducible end-to-end benchmark suite.
@@ -100,6 +100,12 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _write_lf_text(path: Path, text: str) -> None:
+    """Write UTF-8 text with explicit LF newlines for cross-platform digest determinism."""
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -116,11 +122,14 @@ def get_git_commit() -> str:
 
 
 def is_git_dirty() -> bool:
-    env_dirty = os.environ.get("UNIQTOKEN_GIT_DIRTY", "").strip().lower()
-    if env_dirty in ("1", "true", "yes"):
-        return True
-    if env_dirty in ("0", "false", "no"):
-        return False
+    raw_dirty = os.environ.get("UNIQTOKEN_GIT_DIRTY")
+    if raw_dirty is not None and raw_dirty.strip() != "":
+        env_dirty = raw_dirty.strip().lower()
+        if env_dirty in ("1", "true", "yes"):
+            return True
+        if env_dirty in ("0", "false", "no"):
+            return False
+        raise ValueError(f"Unrecognized UNIQTOKEN_GIT_DIRTY value: {raw_dirty!r}")
     try:
         res = subprocess.run(
             ["git", "status", "--porcelain", "--untracked-files=no"],
@@ -152,8 +161,23 @@ def geomean(values: List[float]) -> float:
 # ---------------------------------------------------------------------------
 
 
-def probe_uniqtoken_engine() -> Tuple[bool, str]:
-    """Return ``(native_active, engine_description)`` for UniqToken's runtime."""
+def inspect_uniqtoken_engine(tok: Any) -> Tuple[bool, str]:
+    """Return ``(native_active, engine_description)`` for a concrete ``CustomTokenizer``."""
+    try:
+        import uniqtoken.tokenizer as tok_mod
+
+        native_core = getattr(tok_mod, "_native_core", None)
+        if native_core is None or not hasattr(native_core, "rust_encode_text_native_batch"):
+            return False, "Python fallback (uniqtoken_core extension unavailable)"
+        if tok._native_pipeline_kwargs() is None or tok.model._get_rust_trie() is None:
+            return False, "Python fallback (native pipeline inactive for canonical config)"
+        return True, "Rust native core (uniqtoken_core, fused pipeline)"
+    except Exception as exc:
+        return False, f"Python fallback ({exc})"
+
+
+def probe_uniqtoken_engine(model_path: Optional[Path] = None) -> Tuple[bool, str]:
+    """Return ``(native_active, engine_description)`` for a loaded or pre-flight UniqToken runtime."""
     try:
         import uniqtoken.tokenizer as tok_mod
         from uniqtoken.tokenizer import CustomTokenizer
@@ -161,15 +185,16 @@ def probe_uniqtoken_engine() -> Tuple[bool, str]:
         native_core = getattr(tok_mod, "_native_core", None)
         if native_core is None or not hasattr(native_core, "rust_encode_text_native_batch"):
             return False, "Python fallback (uniqtoken_core extension unavailable)"
-        tok = CustomTokenizer.train_from_corpus(
-            ["The quick brown fox"],
-            target_vocab_size=320,
-            min_frequency=1,
-            verbose=False,
-        )
-        if tok._native_pipeline_kwargs() is None or tok.model._get_rust_trie() is None:
-            return False, "Python fallback (native pipeline inactive for canonical config)"
-        return True, "Rust native core (uniqtoken_core, fused pipeline)"
+        if model_path is not None:
+            tok = CustomTokenizer.load(model_path)
+        else:
+            tok = CustomTokenizer.train_from_corpus(
+                ["The quick brown fox"],
+                target_vocab_size=320,
+                min_frequency=1,
+                verbose=False,
+            )
+        return inspect_uniqtoken_engine(tok)
     except Exception as exc:
         return False, f"Python fallback ({exc})"
 
@@ -273,7 +298,7 @@ def train_tiktoken_artifacts(corpus: List[str], out_dir: Path, vocab_size: int =
         f"{base64.b64encode(tok_bytes).decode('ascii')} {rank}\n"
         for tok_bytes, rank in sorted(mergeable_ranks.items(), key=lambda item: item[1])
     ]
-    ranks_path.write_text("".join(ranks_lines), encoding="utf-8")
+    _write_lf_text(ranks_path, "".join(ranks_lines))
 
     config_path = out_dir / "config.json"
     config = {
@@ -281,7 +306,7 @@ def train_tiktoken_artifacts(corpus: List[str], out_dir: Path, vocab_size: int =
         "pat_str": pat_str,
         "special_tokens": special_map,
     }
-    config_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+    _write_lf_text(config_path, json.dumps(config, indent=2) + "\n")
     return ranks_path, config_path
 
 
@@ -304,10 +329,12 @@ def load_tiktoken_encoding(model_dir: Path) -> Any:
 def train_canonical_artifacts(artifacts_dir: Path) -> Dict[str, Path]:
     """Trains and serializes identical-corpus tokenizer artifacts."""
     artifacts_dir.mkdir(parents=True, exist_ok=True)
-    corpus = list(FIXTURES.values()) * 3
-    corpus_text = "\n".join(t.replace("\n", " ") for t in corpus) + "\n"
+    raw_corpus = list(FIXTURES.values()) * 3
+    # Normalize embedded newlines identically across all four tokenizers so corpus.txt matches every trainer input.
+    normalized_corpus = [t.replace("\n", " ") for t in raw_corpus]
+    corpus_text = "\n".join(normalized_corpus) + "\n"
     corpus_file = artifacts_dir / "corpus.txt"
-    corpus_file.write_text(corpus_text, encoding="utf-8")
+    _write_lf_text(corpus_file, corpus_text)
 
     paths = {}
 
@@ -316,14 +343,16 @@ def train_canonical_artifacts(artifacts_dir: Path) -> Dict[str, Path]:
     if not (uniq_dir / "tokenizer.json").is_file():
         from uniqtoken.tokenizer import CustomTokenizer
 
-        tok = CustomTokenizer.train_from_corpus(corpus, target_vocab_size=400, min_frequency=1, verbose=False)
+        tok = CustomTokenizer.train_from_corpus(
+            normalized_corpus, target_vocab_size=400, min_frequency=1, verbose=False
+        )
         tok.save(uniq_dir)
     paths["uniqtoken"] = uniq_dir
 
     # 2. Tiktoken (matched 400-piece offline byte-level BPE)
     tiktoken_dir = artifacts_dir / "tiktoken_model"
     if not (tiktoken_dir / "ranks.tiktoken").is_file() or not (tiktoken_dir / "config.json").is_file():
-        train_tiktoken_artifacts(corpus, tiktoken_dir, vocab_size=400)
+        train_tiktoken_artifacts(normalized_corpus, tiktoken_dir, vocab_size=400)
     paths["tiktoken"] = tiktoken_dir
 
     # 3. SentencePiece
@@ -665,6 +694,16 @@ def execute_canonical_benchmark(
     artifacts_dir = output_dir / "artifacts"
     artifact_paths = train_canonical_artifacts(artifacts_dir)
 
+    # Re-verify native eligibility on the actual benchmarked model (not just the pre-flight extension probe).
+    bench_native_active, bench_engine = probe_uniqtoken_engine(artifact_paths["uniqtoken"])
+    baselines["uniqtoken"]["native_active"] = bench_native_active
+    baselines["uniqtoken"]["engine"] = bench_engine
+    if build_mode == "release" and not allow_python_fallback and not bench_native_active:
+        raise RuntimeError(
+            "Fail-loud native check: release canonical benchmark benchmarked model requires active "
+            f"Rust native core ({bench_engine}). Pass --allow-python-fallback to override."
+        )
+
     # 2. Parity gate
     print("Running exact parity gate...")
     run_parity_gate(artifact_paths["uniqtoken"])
@@ -702,6 +741,7 @@ def execute_canonical_benchmark(
             "throughput": "Primary cross-tokenizer metric is normalized UTF-8 input MB/s. Evaluates byte processing rate independent of token piece fragmentation.",
             "tokens_per_second": "Secondary metric. Segmentation-dependent: models with smaller vocabularies or higher fragmentation produce more tokens per character, artificially inflating tokens/s without processing text faster.",
             "batch_scaling": "Batch throughput amortizes per-call invocation and Python dispatch overhead across rows.",
+            "tiktoken_api_shape": "tiktoken encodes directly to int token IDs (with ThreadPoolExecutor(num_threads=1) per batch call), whereas uniqtoken, sentencepiece, and tokenizers materialize token strings in the encode cell before decode reconstruction.",
             "memory": "Peak RSS tracks working set residency including native C++/Rust heap allocations; tracemalloc isolates Python objects.",
             "scoping": "Conclusions are strictly restricted to the recorded hardware, OS, and software environment.",
         },
@@ -786,8 +826,8 @@ def execute_canonical_benchmark(
     report_path = output_dir / "REPORT.md"
     manifest_path = output_dir / "manifest.json"
 
-    results_path.write_text(json.dumps(full_results, indent=2) + "\n", encoding="utf-8")
-    report_path.write_text(report_md, encoding="utf-8")
+    _write_lf_text(results_path, json.dumps(full_results, indent=2) + "\n")
+    _write_lf_text(report_path, report_md)
 
     manifest = {
         "schema_version": "1.0",
@@ -796,7 +836,7 @@ def execute_canonical_benchmark(
             report_path.name: sha256_file(report_path),
         },
     }
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    _write_lf_text(manifest_path, json.dumps(manifest, indent=2) + "\n")
 
     return full_results, report_md
 

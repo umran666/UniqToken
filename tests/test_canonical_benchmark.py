@@ -1,4 +1,4 @@
-"""Unit tests for the canonical end-to-end tokenizer benchmark (Issue #105).
+"""Unit tests for the canonical end-to-end tokenizer benchmark (Issues #105 / #153).
 
 Verifies:
 - Parity gate functionality and corruption rejection.
@@ -243,6 +243,90 @@ class CanonicalBenchmarkTests(unittest.TestCase):
                         allow_python_fallback=True,
                     )
 
+    def test_execute_canonical_benchmark_checks_benchmarked_model_not_only_preflight(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            model_dir = out_dir / "artifacts" / "uniqtoken_model"
+
+            def fake_probe(model_path: Path | None = None) -> tuple[bool, str]:
+                if model_path is None:
+                    return True, "Rust native core (uniqtoken_core, fused pipeline)"
+                return False, "Python fallback (cross-word merges in benchmarked model)"
+
+            fake_artifacts = {
+                "uniqtoken": model_dir,
+                "tiktoken": out_dir / "artifacts" / "tiktoken_model",
+                "sentencepiece": out_dir / "artifacts" / "spm.model",
+                "tokenizers": out_dir / "artifacts" / "hf_tokenizer.json",
+            }
+            with (
+                mock.patch.object(cb, "probe_uniqtoken_engine", side_effect=fake_probe),
+                mock.patch.object(cb, "train_canonical_artifacts", return_value=fake_artifacts),
+                mock.patch.object(cb, "run_parity_gate", side_effect=RuntimeError("reached_parity_gate")),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "benchmarked model"):
+                    cb.execute_canonical_benchmark(
+                        out_dir,
+                        warmup=1,
+                        repetitions=1,
+                        iterations=1,
+                        build_mode="release",
+                        allow_python_fallback=False,
+                    )
+
+                with self.assertRaisesRegex(RuntimeError, "reached_parity_gate"):
+                    cb.execute_canonical_benchmark(
+                        out_dir,
+                        warmup=1,
+                        repetitions=1,
+                        iterations=1,
+                        build_mode="release",
+                        allow_python_fallback=True,
+                    )
+
+    def test_train_canonical_artifacts_aligns_corpus_newlines_for_all_models(self) -> None:
+        captured: dict[str, list[str]] = {}
+
+        class FakeUniqToken:
+            def save(self, path: Path) -> None:
+                path.mkdir(parents=True, exist_ok=True)
+                (path / "tokenizer.json").write_text("{}", encoding="utf-8")
+                (path / "tokenizer.uniqtok").write_bytes(b"UTOK")
+
+        def fake_uniq_train(corpus: list[str], **_kwargs: object) -> FakeUniqToken:
+            captured["uniqtoken"] = list(corpus)
+            return FakeUniqToken()
+
+        def fake_tiktoken_train(corpus: list[str], out_dir: Path, **_kwargs: object) -> tuple[Path, Path]:
+            captured["tiktoken"] = list(corpus)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            r = out_dir / "ranks.tiktoken"
+            c = out_dir / "config.json"
+            r.write_text("", encoding="utf-8")
+            c.write_text("{}", encoding="utf-8")
+            return r, c
+
+        with tempfile.TemporaryDirectory() as tmp:
+            artifacts_dir = Path(tmp) / "artifacts"
+            with (
+                mock.patch("uniqtoken.tokenizer.CustomTokenizer.train_from_corpus", side_effect=fake_uniq_train),
+                mock.patch.object(cb, "train_tiktoken_artifacts", side_effect=fake_tiktoken_train),
+                mock.patch(
+                    "sentencepiece.SentencePieceTrainer.train",
+                    side_effect=lambda **kw: Path(f"{kw['model_prefix']}.model").write_bytes(b"spm"),
+                ),
+                mock.patch("tokenizers.Tokenizer.train"),
+                mock.patch(
+                    "tokenizers.Tokenizer.save", side_effect=lambda p: Path(p).write_text("{}", encoding="utf-8")
+                ),
+            ):
+                cb.train_canonical_artifacts(artifacts_dir)
+
+            expected_lines = (artifacts_dir / "corpus.txt").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(captured["uniqtoken"], expected_lines)
+            self.assertEqual(captured["tiktoken"], expected_lines)
+            self.assertTrue(all("\n" not in line for line in expected_lines))
+
     def test_git_commit_env_override(self) -> None:
         fake_sha = "a" * 40
         with mock.patch.dict(
@@ -258,6 +342,19 @@ class CanonicalBenchmarkTests(unittest.TestCase):
             clear=False,
         ):
             self.assertTrue(cb.is_git_dirty())
+        with mock.patch.dict(os.environ, {"UNIQTOKEN_GIT_DIRTY": "flase"}, clear=False):
+            with self.assertRaises(ValueError):
+                cb.is_git_dirty()
+        with (
+            mock.patch.dict(os.environ, {"UNIQTOKEN_GIT_DIRTY": "   "}, clear=False),
+            mock.patch.object(
+                cb.subprocess,
+                "run",
+                return_value=mock.Mock(stdout=""),
+            ) as mock_git,
+        ):
+            self.assertFalse(cb.is_git_dirty())
+            mock_git.assert_called_once()
 
     def test_issue153_receipts_and_manifest_integrity(self) -> None:
         results_file = RECEIPTS_153_DIR / "results.json"
