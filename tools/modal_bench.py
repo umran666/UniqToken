@@ -188,8 +188,14 @@ def build_image() -> Any:
         )
         .add_local_dir(ROOT, remote_path=REMOTE_ROOT, copy=True, ignore=list(MODAL_IGNORE_PATTERNS))
         .run_commands(
-            f"cd {REMOTE_ROOT} && maturin develop --release --locked --manifest-path crates/uniqtoken_core/Cargo.toml "
-            "&& python -c \"import uniqtoken_core; assert hasattr(uniqtoken_core, 'rust_encode_text_native_batch')\"",
+            f"cd {REMOTE_ROOT} && maturin build --release --locked -o /tmp/wheels "
+            "&& pip install --no-deps --force-reinstall /tmp/wheels/*.whl "
+            "&& python -c \"import pathlib, shutil, sysconfig; "
+            "src = pathlib.Path(sysconfig.get_path('platlib')) / 'uniqtoken_core'; "
+            f"dst = pathlib.Path('{REMOTE_ROOT}/uniqtoken_core'); "
+            "[shutil.copy2(f, dst / f.name) for f in src.glob('*.so')]\" "
+            f"&& cd {REMOTE_ROOT} && python -c \"import uniqtoken_core; "
+            "assert hasattr(uniqtoken_core, 'rust_encode_text_native_batch')\"",
         )
     )
 
