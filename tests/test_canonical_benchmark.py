@@ -190,18 +190,36 @@ class CanonicalBenchmarkTests(unittest.TestCase):
         else:
             self.assertIn("Python", desc)
 
+    def test_probe_uniqtoken_engine_fallback_branches(self) -> None:
+        import uniqtoken.tokenizer as tok_mod
+
+        with mock.patch.object(tok_mod, "_native_core", None):
+            active, desc = cb.probe_uniqtoken_engine()
+            self.assertFalse(active)
+            self.assertIn("unavailable", desc)
+
+        with mock.patch.object(tok_mod, "_native_core", mock.Mock(spec=[])):
+            active, desc = cb.probe_uniqtoken_engine()
+            self.assertFalse(active)
+            self.assertIn("unavailable", desc)
+
+        fake_core = mock.Mock()
+        fake_core.rust_encode_text_native_batch = lambda *a, **kw: None
+        with (
+            mock.patch.object(tok_mod, "_native_core", fake_core),
+            mock.patch.object(tok_mod.CustomTokenizer, "_native_pipeline_kwargs", return_value=None),
+        ):
+            active, desc = cb.probe_uniqtoken_engine()
+            self.assertFalse(active)
+            self.assertIn("inactive", desc)
+
     def test_execute_canonical_benchmark_rejects_python_fallback_in_release(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            with (
-                mock.patch.object(
-                    cb,
-                    "probe_uniqtoken_engine",
-                    return_value=(False, "Python fallback (uniqtoken_core unavailable)"),
-                ),
+            with mock.patch.object(
+                cb,
+                "probe_uniqtoken_engine",
+                return_value=(False, "Python fallback (uniqtoken_core unavailable)"),
             ):
-                active, engine = cb.probe_uniqtoken_engine()
-                self.assertFalse(active)
-                self.assertIn("Python", engine)
                 with self.assertRaisesRegex(RuntimeError, "native"):
                     cb.execute_canonical_benchmark(
                         Path(tmp) / "out",
@@ -210,6 +228,19 @@ class CanonicalBenchmarkTests(unittest.TestCase):
                         iterations=1,
                         build_mode="release",
                         allow_python_fallback=False,
+                    )
+
+                with (
+                    mock.patch.object(cb, "train_canonical_artifacts", side_effect=RuntimeError("reached_training")),
+                    self.assertRaisesRegex(RuntimeError, "reached_training"),
+                ):
+                    cb.execute_canonical_benchmark(
+                        Path(tmp) / "out",
+                        warmup=1,
+                        repetitions=1,
+                        iterations=1,
+                        build_mode="release",
+                        allow_python_fallback=True,
                     )
 
     def test_git_commit_env_override(self) -> None:

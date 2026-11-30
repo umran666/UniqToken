@@ -50,47 +50,21 @@ IGNORE_DIR_NAMES = frozenset(
     }
 )
 IGNORE_SUFFIXES = frozenset({".pyd", ".so", ".dylib", ".dll", ".whl", ".pyc", ".pyo", ".log"})
-MODAL_IGNORE_PATTERNS: Tuple[str, ...] = (
-    ".git",
-    ".venv",
-    "venv",
-    "env",
-    "target",
-    "**/target",
-    "artifacts",
-    "build",
-    "dist",
-    "publish-dist",
-    "saved_model",
-    "perf-gate",
-    ".mypy_cache",
-    ".ruff_cache",
-    ".pytest_cache",
-    ".hypothesis",
-    "__pycache__",
-    "**/__pycache__",
-    ".workbuddy-ai",
-    ".zcode",
-    "docs/playground/pkg",
-    "*.egg-info",
-    "**/*.egg-info",
-    "*.pyd",
-    "**/*.pyd",
-    "*.so",
-    "**/*.so",
-    "*.dylib",
-    "**/*.dylib",
-    "*.dll",
-    "**/*.dll",
-    "*.whl",
-    "**/*.whl",
-    "*.pyc",
-    "**/*.pyc",
-    "*.pyo",
-    "**/*.pyo",
-    "*.log",
-    "**/*.log",
-)
+
+
+def _build_modal_ignore_patterns() -> Tuple[str, ...]:
+    """Derive Modal ``FilePatternMatcher`` patterns from the canonical ignore rules."""
+    patterns: List[str] = []
+    for name in sorted(IGNORE_DIR_NAMES):
+        patterns.extend((name, f"{name}/**", f"**/{name}", f"**/{name}/**"))
+    patterns.extend(("*.egg-info", "*.egg-info/**", "**/*.egg-info", "**/*.egg-info/**"))
+    for suffix in sorted(IGNORE_SUFFIXES):
+        patterns.extend((f"*{suffix}", f"**/*{suffix}"))
+    patterns.extend(("docs/playground/pkg", "docs/playground/pkg/**"))
+    return tuple(patterns)
+
+
+MODAL_IGNORE_PATTERNS: Tuple[str, ...] = _build_modal_ignore_patterns()
 CANONICAL_RECEIPT_FILES = ("results.json", "REPORT.md", "manifest.json")
 
 
@@ -106,6 +80,21 @@ def should_ignore_path(rel_path: Path) -> bool:
     return False
 
 
+def _collect_canonical_receipts(out_path: Path) -> Dict[str, bytes]:
+    """Read required canonical benchmark receipt files or fail loudly if any are missing."""
+    files: Dict[str, bytes] = {}
+    missing: List[str] = []
+    for name in CANONICAL_RECEIPT_FILES:
+        target = out_path / name
+        if target.is_file():
+            files[name] = target.read_bytes()
+        else:
+            missing.append(name)
+    if missing:
+        raise RuntimeError(f"Canonical run succeeded but missing expected receipt(s): {', '.join(missing)}")
+    return files
+
+
 def build_remote_command(
     mode: str,
     remote_output: str = "/tmp/canonical_out",
@@ -114,6 +103,9 @@ def build_remote_command(
     """Build the container command argv for ``mode``."""
     extras = list(extra_args)
     if mode == "canonical":
+        for arg in extras:
+            if arg in {"--output", "-o"} or arg.startswith(("--output=", "-o=")):
+                raise ValueError("Cannot override --output via extra_args in canonical mode")
         return ["python", "-m", "benchmarks.canonical_benchmark", "--output", remote_output, *extras]
     if mode == "pytest":
         return ["python", "-m", "pytest", *extras]
@@ -228,11 +220,7 @@ if modal is not None:
         proc = subprocess.run(cmd, cwd=REMOTE_ROOT, env=env, capture_output=True, text=True)
         files: Dict[str, bytes] = {}
         if mode == "canonical" and proc.returncode == 0:
-            out_path = Path(remote_out)
-            for name in CANONICAL_RECEIPT_FILES:
-                target = out_path / name
-                if target.is_file():
-                    files[name] = target.read_bytes()
+            files = _collect_canonical_receipts(Path(remote_out))
 
         return {
             "returncode": proc.returncode,
