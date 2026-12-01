@@ -302,7 +302,7 @@ def build_image() -> Any:
         )
         .run_commands(
             "pip install --no-cache-dir --upgrade pip 'maturin>=1.15,<2.0' "
-            "'regex>=2023.0.0' 'numpy>=1.23' 'psutil>=5.9' 'sentencepiece>=0.1.99' "
+            "'regex>=2023.0.0,<2026.11' 'numpy>=1.23' 'psutil>=5.9' 'sentencepiece>=0.1.99' "
             "'tokenizers>=0.22.0' 'tiktoken>=0.7.0' 'pytest>=7.0.0' 'hypothesis>=6.0.0' "
             "'tqdm>=4.65.0' 'jinja2>=3.1'",
         )
