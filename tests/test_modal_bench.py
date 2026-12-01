@@ -58,8 +58,14 @@ class ModalBenchTests(unittest.TestCase):
             Path("refresh-token.json"),
             Path("key.pem"),
             Path("CERT.PEM"),
+            Path("sub/a.Pem"),
             Path("cert.p12"),
+            Path("sub/B.P12"),
             Path("priv.key"),
+            Path("client.KeY"),
+            Path("Credentials-Prod.JSON"),
+            Path("sub/Token.Json"),
+            Path(".ENV.local"),
             Path("checkpoints/model.pt"),
             Path("models/weights.safetensors"),
             Path("data/raw.txt"),
@@ -81,6 +87,7 @@ class ModalBenchTests(unittest.TestCase):
             Path("tests/test_canonical_benchmark.py"),
             Path(".env.example"),
             Path("sub/.env.example"),
+            Path(".Env.Example"),
         ]
         for path in kept:
             self.assertFalse(should_ignore_path(path), msg=f"expected {path} to be included")
@@ -105,14 +112,21 @@ class ModalBenchTests(unittest.TestCase):
             Path("sub/.env"),
             Path(".env.local"),
             Path("sub/.env.prod"),
+            Path(".ENV.local"),
             Path(".env.example"),
             Path("sub/.env.example"),
+            Path(".Env.Example"),
             Path("credentials.json"),
             Path("sub/credentials-dev.json"),
+            Path("Credentials-Prod.JSON"),
             Path("secrets.json"),
             Path("token.json"),
+            Path("sub/Token.Json"),
             Path("key.pem"),
             Path("CERT.PEM"),
+            Path("sub/a.Pem"),
+            Path("sub/B.P12"),
+            Path("client.KeY"),
             Path("checkpoints/model.pt"),
             Path("uniqtoken/models/bpe.py"),
             Path("benchmarks/canonical/issue153/results.json"),
@@ -176,6 +190,34 @@ class ModalBenchTests(unittest.TestCase):
             self.assertEqual((out_dir / "results.json").read_bytes(), payload["results.json"])
             self.assertEqual((out_dir / "manifest.json").read_bytes(), payload["manifest.json"])
             self.assertEqual(list(out_dir.glob(".*.tmp")), [])
+
+            real_replace = Path.replace
+            replace_calls = 0
+
+            def failing_second_replace(self_path: Path, target: Path) -> Path:
+                nonlocal replace_calls
+                if self_path.name.endswith(".tmp"):
+                    replace_calls += 1
+                    if replace_calls == 2:
+                        raise OSError("simulated replace error")
+                return real_replace(self_path, target)
+
+            with (
+                mock.patch.object(Path, "replace", new=failing_second_replace),
+                self.assertRaisesRegex(OSError, "simulated replace error"),
+            ):
+                materialize_receipts(
+                    out_dir,
+                    {
+                        "results.json": b'{"new": 1}\n',
+                        "REPORT.md": b"# New\n",
+                        "manifest.json": b'{"new": 2}\n',
+                    },
+                )
+            for name, raw in payload.items():
+                self.assertEqual((out_dir / name).read_bytes(), raw)
+            self.assertEqual(list(out_dir.glob(".*.tmp")), [])
+            self.assertEqual(list(out_dir.glob(".*.bak")), [])
 
     def test_parse_git_status_dirty_matches_modal_staging(self) -> None:
         self.assertFalse(_parse_git_status_dirty(b""))

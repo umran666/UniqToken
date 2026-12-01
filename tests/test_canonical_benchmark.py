@@ -180,6 +180,18 @@ class CanonicalBenchmarkTests(unittest.TestCase):
                 self.assertGreater(payload["decode_p50_ms"], 0.0)
                 self.assertGreater(payload["tokens"], 0)
 
+    def test_uniqtoken_worker_cell_uses_raw_utf8_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            artifacts_dir = Path(tmp) / "artifacts"
+            paths = cb.train_canonical_artifacts(artifacts_dir)
+            sample = FIXTURES["short"]
+            stdout = io.StringIO()
+            stdin = io.StringIO(json.dumps([sample]))
+            with mock.patch.object(sys, "stdin", stdin), mock.patch.object(sys, "stdout", stdout):
+                run_worker_cell("uniqtoken", str(paths["uniqtoken"]), warmup=1, repetitions=1, iterations=1)
+            payload = json.loads(stdout.getvalue().strip().splitlines()[-1])
+            self.assertEqual(payload["normalized_input_bytes"], len(sample.encode("utf-8")))
+
     def test_probe_uniqtoken_engine_returns_valid_tuple(self) -> None:
         active, desc = cb.probe_uniqtoken_engine()
         self.assertIsInstance(active, bool)
@@ -326,6 +338,51 @@ class CanonicalBenchmarkTests(unittest.TestCase):
             self.assertEqual(captured["uniqtoken"], expected_lines)
             self.assertEqual(captured["tiktoken"], expected_lines)
             self.assertTrue(all("\n" not in line for line in expected_lines))
+
+    def test_train_canonical_artifacts_invalidates_stale_cache(self) -> None:
+        uniq_calls = 0
+
+        class FakeUniqToken:
+            def save(self, path: Path) -> None:
+                path.mkdir(parents=True, exist_ok=True)
+                (path / "tokenizer.json").write_text("{}", encoding="utf-8")
+                (path / "tokenizer.uniqtok").write_bytes(b"UTOK")
+
+        def fake_uniq_train(corpus: list[str], **_kwargs: object) -> FakeUniqToken:
+            nonlocal uniq_calls
+            uniq_calls += 1
+            return FakeUniqToken()
+
+        def fake_tiktoken_train(corpus: list[str], out_dir: Path, **_kwargs: object) -> tuple[Path, Path]:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            r = out_dir / "ranks.tiktoken"
+            c = out_dir / "config.json"
+            r.write_text("", encoding="utf-8")
+            c.write_text("{}", encoding="utf-8")
+            return r, c
+
+        with tempfile.TemporaryDirectory() as tmp:
+            artifacts_dir = Path(tmp) / "artifacts"
+            with (
+                mock.patch("uniqtoken.tokenizer.CustomTokenizer.train_from_corpus", side_effect=fake_uniq_train),
+                mock.patch.object(cb, "train_tiktoken_artifacts", side_effect=fake_tiktoken_train),
+                mock.patch(
+                    "sentencepiece.SentencePieceTrainer.train",
+                    side_effect=lambda **kw: Path(f"{kw['model_prefix']}.model").write_bytes(b"spm"),
+                ),
+                mock.patch("tokenizers.Tokenizer.train"),
+                mock.patch(
+                    "tokenizers.Tokenizer.save", side_effect=lambda p: Path(p).write_text("{}", encoding="utf-8")
+                ),
+            ):
+                cb.train_canonical_artifacts(artifacts_dir)
+                self.assertEqual(uniq_calls, 1)
+                cb.train_canonical_artifacts(artifacts_dir)
+                self.assertEqual(uniq_calls, 1)
+
+                (artifacts_dir / ".corpus_sha256").write_text("stale-hash\n", encoding="utf-8")
+                cb.train_canonical_artifacts(artifacts_dir)
+                self.assertEqual(uniq_calls, 2)
 
     def test_git_commit_env_override(self) -> None:
         fake_sha = "a" * 40

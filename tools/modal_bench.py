@@ -63,7 +63,7 @@ IGNORE_ROOT_DIRS = frozenset(
         "perf-gate",
     }
 )
-# Exact filenames (typically credentials or local OS/coverage files) ignored at any depth.
+# Exact filenames (lowercased for case-insensitive matching) ignored at any depth.
 IGNORE_EXACT_FILENAMES = frozenset(
     {
         ".env",
@@ -71,10 +71,10 @@ IGNORE_EXACT_FILENAMES = frozenset(
         "access-token.json",
         "refresh-token.json",
         ".coverage",
-        ".DS_Store",
+        ".ds_store",
     }
 )
-# Suffixes matched case-insensitively on standard lowercase and ALL-CAPS variants (e.g. `.PYD`, `.PEM`).
+# Lowercase suffixes matched case-insensitively across both should_ignore_path and Modal globs.
 IGNORE_SUFFIXES = frozenset(
     {
         ".pyd",
@@ -100,7 +100,11 @@ IGNORE_SUFFIXES = frozenset(
         ".swo",
     }
 )
-_IGNORE_SUFFIXES_CI = frozenset({*IGNORE_SUFFIXES, *(s.upper() for s in IGNORE_SUFFIXES)})
+
+
+def _ci_glob(pattern: str) -> str:
+    """Expand ASCII letters in ``pattern`` into case-insensitive glob character classes."""
+    return "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else c for c in pattern)
 
 
 def _build_modal_ignore_patterns() -> Tuple[str, ...]:
@@ -110,21 +114,27 @@ def _build_modal_ignore_patterns() -> Tuple[str, ...]:
         patterns.extend((name, f"{name}/**", f"**/{name}", f"**/{name}/**"))
     for name in sorted(IGNORE_ROOT_DIRS):
         patterns.extend((name, f"{name}/**"))
-    for name in sorted(IGNORE_EXACT_FILENAMES):
-        patterns.extend((name, f"**/{name}"))
-    # Credential & bytecode filename globs mirroring `.gitignore` (preserving `.env.example`).
+    for fname in sorted(IGNORE_EXACT_FILENAMES):
+        ci_name = _ci_glob(fname)
+        patterns.extend((ci_name, f"**/{ci_name}"))
+    # Case-insensitive credential & bytecode filename globs mirroring `.gitignore` (preserving `.env.example`).
+    env_glob = _ci_glob(".env.*")
+    env_example_glob = _ci_glob(".env.example")
+    cred_glob = _ci_glob("credentials*.json")
+    sec_glob = _ci_glob("secrets*.json")
+    py_class_glob = _ci_glob("*$py.class")
     patterns.extend(
         (
-            ".env.*",
-            "**/.env.*",
-            "!.env.example",
-            "!**/.env.example",
-            "credentials*.json",
-            "**/credentials*.json",
-            "secrets*.json",
-            "**/secrets*.json",
-            "*$py.class",
-            "**/*$py.class",
+            env_glob,
+            f"**/{env_glob}",
+            f"!{env_example_glob}",
+            f"!**/{env_example_glob}",
+            cred_glob,
+            f"**/{cred_glob}",
+            sec_glob,
+            f"**/{sec_glob}",
+            py_class_glob,
+            f"**/{py_class_glob}",
             "*.egg-info",
             "*.egg-info/**",
             "**/*.egg-info",
@@ -135,8 +145,9 @@ def _build_modal_ignore_patterns() -> Tuple[str, ...]:
             "docs/playground/pkg/**",
         )
     )
-    for suffix in sorted(_IGNORE_SUFFIXES_CI):
-        patterns.extend((f"*{suffix}", f"**/*{suffix}"))
+    for suffix in sorted(IGNORE_SUFFIXES):
+        ci_suffix = _ci_glob(suffix)
+        patterns.extend((f"*{ci_suffix}", f"**/*{ci_suffix}"))
     return tuple(patterns)
 
 
@@ -153,16 +164,16 @@ def should_ignore_path(rel_path: Path) -> bool:
         return True
     if any(part in IGNORE_DIR_NAMES or part.endswith(".egg-info") for part in parts):
         return True
-    name = parts[-1]
-    if name in IGNORE_EXACT_FILENAMES:
+    name_lower = parts[-1].lower()
+    if name_lower in IGNORE_EXACT_FILENAMES:
         return True
-    if name.startswith(".env.") and name != ".env.example":
+    if name_lower.startswith(".env.") and name_lower != ".env.example":
         return True
-    if (name.startswith("credentials") or name.startswith("secrets")) and name.endswith(".json"):
+    if (name_lower.startswith("credentials") or name_lower.startswith("secrets")) and name_lower.endswith(".json"):
         return True
-    if name.endswith("$py.class"):
+    if name_lower.endswith("$py.class"):
         return True
-    if rel_path.suffix in _IGNORE_SUFFIXES_CI:
+    if rel_path.suffix.lower() in IGNORE_SUFFIXES:
         return True
     if len(parts) >= 3 and parts[0] == "crates" and "pkg" in parts[1:]:
         return True
@@ -232,10 +243,26 @@ def materialize_receipts(output_dir: Path, files: Mapping[str, bytes]) -> List[P
     ordered = [pair for pair in staged if pair[1].name != "manifest.json"] + [
         pair for pair in staged if pair[1].name == "manifest.json"
     ]
+    prior: List[Tuple[Path, Optional[bytes]]] = [
+        (dest, dest.read_bytes() if dest.is_file() else None) for _, dest in ordered
+    ]
     written: List[Path] = []
-    for tmp, dest in ordered:
-        tmp.replace(dest)
-        written.append(dest)
+    try:
+        for tmp, dest in ordered:
+            tmp.replace(dest)
+            written.append(dest)
+    except Exception:
+        for idx, (dest, prev_bytes) in enumerate(prior):
+            if idx <= len(written):
+                if prev_bytes is None:
+                    dest.unlink(missing_ok=True)
+                else:
+                    rb_tmp = output_dir / f".{dest.name}.rollback.tmp"
+                    rb_tmp.write_bytes(prev_bytes)
+                    rb_tmp.replace(dest)
+        for tmp, _ in ordered:
+            tmp.unlink(missing_ok=True)
+        raise
     return written
 
 

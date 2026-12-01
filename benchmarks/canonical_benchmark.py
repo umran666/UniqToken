@@ -34,6 +34,7 @@ import json
 import math
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import time
@@ -336,10 +337,24 @@ def train_canonical_artifacts(artifacts_dir: Path) -> Dict[str, Path]:
     corpus_file = artifacts_dir / "corpus.txt"
     _write_lf_text(corpus_file, corpus_text)
 
-    paths = {}
+    paths: Dict[str, Path] = {}
+    corpus_sha = sha256_bytes(corpus_text.encode("utf-8"))
+    stamp_path = artifacts_dir / ".corpus_sha256"
+    cache_valid = stamp_path.is_file() and stamp_path.read_text(encoding="utf-8").strip() == corpus_sha
+
+    uniq_dir = artifacts_dir / "uniqtoken_model"
+    tiktoken_dir = artifacts_dir / "tiktoken_model"
+    spm_prefix = artifacts_dir / "spm"
+    spm_model = artifacts_dir / "spm.model"
+    hf_path = artifacts_dir / "hf_tokenizer.json"
+
+    if not cache_valid:
+        for stale_dir in (uniq_dir, tiktoken_dir):
+            shutil.rmtree(stale_dir, ignore_errors=True)
+        for stale_file in (spm_model, artifacts_dir / "spm.vocab", hf_path, stamp_path):
+            stale_file.unlink(missing_ok=True)
 
     # 1. UniqToken
-    uniq_dir = artifacts_dir / "uniqtoken_model"
     if not (uniq_dir / "tokenizer.json").is_file():
         from uniqtoken.tokenizer import CustomTokenizer
 
@@ -350,14 +365,11 @@ def train_canonical_artifacts(artifacts_dir: Path) -> Dict[str, Path]:
     paths["uniqtoken"] = uniq_dir
 
     # 2. Tiktoken (matched 400-piece offline byte-level BPE)
-    tiktoken_dir = artifacts_dir / "tiktoken_model"
     if not (tiktoken_dir / "ranks.tiktoken").is_file() or not (tiktoken_dir / "config.json").is_file():
         train_tiktoken_artifacts(normalized_corpus, tiktoken_dir, vocab_size=400)
     paths["tiktoken"] = tiktoken_dir
 
     # 3. SentencePiece
-    spm_prefix = artifacts_dir / "spm"
-    spm_model = artifacts_dir / "spm.model"
     if not spm_model.is_file():
         import sentencepiece as spm
 
@@ -372,7 +384,6 @@ def train_canonical_artifacts(artifacts_dir: Path) -> Dict[str, Path]:
     paths["sentencepiece"] = spm_model
 
     # 4. HuggingFace Tokenizers
-    hf_path = artifacts_dir / "hf_tokenizer.json"
     if not hf_path.is_file():
         from tokenizers import Tokenizer, models, pre_tokenizers, trainers
 
@@ -383,6 +394,7 @@ def train_canonical_artifacts(artifacts_dir: Path) -> Dict[str, Path]:
         hf_tok.save(str(hf_path))
     paths["tokenizers"] = hf_path
 
+    _write_lf_text(stamp_path, corpus_sha + "\n")
     return paths
 
 
@@ -494,13 +506,13 @@ def run_worker_cell(
     """Worker measuring encode/decode performance for texts passed via stdin."""
     texts: List[str] = json.loads(sys.stdin.read())
     batch_size = len(texts)
+    normalized_bytes = sum(len(t.encode("utf-8")) for t in texts)
 
     # 1. Load tokenizer
     if tokenizer_name == "uniqtoken":
         from uniqtoken.tokenizer import CustomTokenizer
 
         tok = CustomTokenizer.load(model_path)
-        normalized_bytes = sum(len(tok.normalizer.normalize(t).encode("utf-8")) for t in texts)
 
         def encode_fn():
             return tok.encode_batch(texts) if batch_size > 1 else [tok.encode(texts[0])]
@@ -513,7 +525,6 @@ def run_worker_cell(
 
     elif tokenizer_name == "tiktoken":
         enc = load_tiktoken_encoding(Path(model_path))
-        normalized_bytes = sum(len(t.encode("utf-8")) for t in texts)
 
         def encode_fn():
             return (
@@ -536,9 +547,6 @@ def run_worker_cell(
         import sentencepiece as spm
 
         sp_proc = spm.SentencePieceProcessor(model_file=model_path)
-        normalized_bytes = sum(len(sp_proc.encode(t, out_type=str)) for t in texts)  # approximate if normalizer hidden
-        # Use UTF-8 byte length of input
-        normalized_bytes = sum(len(t.encode("utf-8")) for t in texts)
 
         def encode_fn():
             return sp_proc.encode(texts, out_type=str) if batch_size > 1 else [sp_proc.encode(texts[0], out_type=str)]
@@ -557,7 +565,6 @@ def run_worker_cell(
         from tokenizers import Tokenizer
 
         hf_tok = Tokenizer.from_file(model_path)
-        normalized_bytes = sum(len(t.encode("utf-8")) for t in texts)
 
         def encode_fn():
             encs = hf_tok.encode_batch(texts) if batch_size > 1 else [hf_tok.encode(texts[0])]
