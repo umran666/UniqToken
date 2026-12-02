@@ -43,14 +43,14 @@ impl RustTokenizer {
 
     fn encode(&self, text: &str) -> CoreResult<Vec<String>> {
         let norm = rust_normalize(text, self.space_char, true, true, false, false, false, false)?;
-        let re = crate::pipeline::get_full_pretok_regex();
         let mut out = Vec::new();
-        for chunk in crate::pipeline::snapped_pretokens(&norm, re) {
-            let seg = crate::viterbi::decode_cached(&chunk, &self.trie, self.byte_fallback).map_err(CoreError)?;
+        crate::pipeline::for_each_snapped_pretoken(&norm, |chunk| {
+            let seg = crate::viterbi::decode_cached(chunk, &self.trie, self.byte_fallback).map_err(CoreError)?;
             for (token, ..) in seg.iter() {
                 out.push(token.clone());
             }
-        }
+            Ok(())
+        })?;
         Ok(out)
     }
 
@@ -59,14 +59,14 @@ impl RustTokenizer {
         py.detach(|| {
             borrowed.par_iter().map(|text| {
                 let norm = rust_normalize(text.as_ref(), self.space_char, true, true, false, false, false, false)?;
-                let re = crate::pipeline::get_full_pretok_regex();
                 let mut out = Vec::new();
-                for chunk in crate::pipeline::snapped_pretokens(&norm, re) {
-                    let seg = crate::viterbi::decode_cached(&chunk, &self.trie, self.byte_fallback).map_err(CoreError)?;
+                crate::pipeline::for_each_snapped_pretoken(&norm, |chunk| {
+                    let seg = crate::viterbi::decode_cached(chunk, &self.trie, self.byte_fallback).map_err(CoreError)?;
                     for (token, ..) in seg.iter() {
                         out.push(token.clone());
                     }
-                }
+                    Ok(())
+                })?;
                 Ok(out)
             }).collect()
         })
@@ -74,17 +74,17 @@ impl RustTokenizer {
 
     fn encode_ids(&self, text: &str) -> CoreResult<Vec<u32>> {
         let norm = rust_normalize(text, self.space_char, true, true, false, false, false, false)?;
-        let re = crate::pipeline::get_full_pretok_regex();
         let mut out = Vec::new();
-        for chunk in crate::pipeline::snapped_pretokens(&norm, re) {
-            let seg = crate::viterbi::decode_cached(&chunk, &self.trie, self.byte_fallback).map_err(CoreError)?;
+        crate::pipeline::for_each_snapped_pretoken(&norm, |chunk| {
+            let seg = crate::viterbi::decode_cached(chunk, &self.trie, self.byte_fallback).map_err(CoreError)?;
             for (token, token_id, ..) in seg.iter() {
                 let id = token_id.ok_or_else(|| {
                     CoreError(format!("decoded token {:?} has no integer ID", token))
                 })?;
                 out.push(id);
             }
-        }
+            Ok(())
+        })?;
         Ok(out)
     }
 
@@ -93,17 +93,17 @@ impl RustTokenizer {
         py.detach(|| {
             borrowed.par_iter().map(|text| {
                 let norm = rust_normalize(text.as_ref(), self.space_char, true, true, false, false, false, false)?;
-                let re = crate::pipeline::get_full_pretok_regex();
                 let mut out = Vec::new();
-                for chunk in crate::pipeline::snapped_pretokens(&norm, re) {
-                    let seg = crate::viterbi::decode_cached(&chunk, &self.trie, self.byte_fallback).map_err(CoreError)?;
+                crate::pipeline::for_each_snapped_pretoken(&norm, |chunk| {
+                    let seg = crate::viterbi::decode_cached(chunk, &self.trie, self.byte_fallback).map_err(CoreError)?;
                     for (token, token_id, ..) in seg.iter() {
                         let id = token_id.ok_or_else(|| {
                             CoreError(format!("decoded token {:?} has no integer ID", token))
                         })?;
                         out.push(id);
                     }
-                }
+                    Ok(())
+                })?;
                 Ok(out)
             }).collect()
         })
@@ -131,13 +131,13 @@ pub fn rust_diagnostic_batch<'py>(
     let mut total_edges = 0usize;
     let mut total_states = 0usize;
     let diagnostic_result: CoreResult<()> = py.detach(|| {
-        let re = crate::pipeline::get_full_pretok_regex();
         for text in &borrowed {
             let t0 = Instant::now();
             let norm = crate::normalizer::rust_normalize(text.as_ref(), '\u{2581}', true, true, false, false, false, false)?;
             t_norm += t0.elapsed().as_secs_f64();
             let t0 = Instant::now();
-            let chunks: Vec<&str> = re.find_iter(&norm).map(|m| m.as_str()).collect();
+            let spans = crate::pretokenizer::scan_pretoken_spans(&norm);
+            let chunks: Vec<&str> = spans.iter().map(|&(s, e)| &norm[s..e]).collect();
             t_pre += t0.elapsed().as_secs_f64();
             total_chunks += chunks.len();
             for chunk in chunks {

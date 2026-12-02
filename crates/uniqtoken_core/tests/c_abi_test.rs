@@ -186,3 +186,37 @@ fn test_tokenizer_encode_edge_cases() {
     assert_eq!(len, 0);
     assert!(ids.is_null());
 }
+
+/// Tests C-ABI encoding preserves scanner email/URL/metaspace/CJK/emoji boundaries without Python snapping.
+#[test]
+fn test_tokenizer_encode_scanner_edge_boundaries() {
+    let vocab_json = CString::new(
+        r#"[["foo+bar@baz.com",-0.5,0],["https://apple.com",-0.5,1],["▁▁",-0.5,2],["world",-0.5,3],["👍🏽",-0.5,4],["中文",-0.5,5],["<|unk|>",-5.0,6]]"#,
+    )
+    .unwrap();
+    let handle = unsafe { uniqtoken_create(vocab_json.as_ptr()) };
+    assert!(!handle.is_null());
+    let guard = HandleGuard { handle };
+
+    // "  world" normalizes to "▁▁world", splitting into ["▁▁", "world"] (not ["▁", "▁world"]).
+    let sample = "foo+bar@baz.com(https://apple.com)  world👍🏽中文";
+    let mut ids: *mut u32 = ptr::null_mut();
+    let mut len: usize = 0;
+    let status = unsafe {
+        uniqtoken_encode(
+            guard.handle,
+            sample.as_ptr() as *const std::os::raw::c_char,
+            sample.len(),
+            &mut ids,
+            &mut len,
+        )
+    };
+    assert_eq!(status, UNIQTOKEN_OK);
+    assert!(!ids.is_null());
+    let decoded = unsafe { std::slice::from_raw_parts(ids, len) };
+    // Exact chunk sequence: "foo+bar@baz.com"(0), "("(6=unk), "https://apple.com"(1), ")"(6=unk), "▁▁"(2), "world"(3), "👍🏽"(4), "中文"(5)
+    assert_eq!(decoded, &[0, 6, 1, 6, 2, 3, 4, 5]);
+    unsafe {
+        uniqtoken_free_tokens(ids, len);
+    }
+}

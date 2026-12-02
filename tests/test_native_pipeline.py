@@ -203,3 +203,145 @@ class TestNativeGateSelection:
         with _NativeDisabled(tok) as py_tok:
             ref = py_tok.encode_to_ids_batch(texts)
         assert tok.encode_to_ids_batch(texts) == ref
+
+
+class _PurePythonOracle:
+    """Context manager: disables all compiled Rust hooks (pipeline, pre-tokenizer, normalizer, Viterbi)."""
+
+    def __init__(self, tok: CustomTokenizer):
+        self._tok = tok
+        self._orig_tok_core = None
+        self._orig_pre_norm = False
+        self._orig_pre_core = None
+        self._orig_ut_flag = False
+        self._orig_ut_core = None
+
+    def __enter__(self) -> CustomTokenizer:
+        import uniqtoken.pre_tokenizer as pre_mod
+        import uniqtoken.unigram_trainer as ut_mod
+
+        self._orig_tok_core = tokenizer_module._native_core
+        self._orig_pre_norm = pre_mod._HAS_RUST_NORM
+        self._orig_pre_core = pre_mod._uniqtoken_core
+        self._orig_ut_flag = ut_mod._HAS_UNIQTOKEN_CORE
+        self._orig_ut_core = ut_mod.uniqtoken_core
+
+        tokenizer_module._native_core = None  # type: ignore[assignment]
+        pre_mod._HAS_RUST_NORM = False
+        pre_mod._uniqtoken_core = None  # type: ignore[assignment]
+        ut_mod._HAS_UNIQTOKEN_CORE = False
+        ut_mod.uniqtoken_core = None  # type: ignore[assignment]
+        return self._tok
+
+    def __exit__(self, *exc: object) -> None:
+        import uniqtoken.pre_tokenizer as pre_mod
+        import uniqtoken.unigram_trainer as ut_mod
+
+        tokenizer_module._native_core = self._orig_tok_core
+        pre_mod._HAS_RUST_NORM = self._orig_pre_norm
+        pre_mod._uniqtoken_core = self._orig_pre_core
+        ut_mod._HAS_UNIQTOKEN_CORE = self._orig_ut_flag
+        ut_mod.uniqtoken_core = self._orig_ut_core
+
+
+@pytest.mark.skipif(not HAS_NATIVE, reason="native rust_encode_text_native not available")
+class TestIssue154ScannerParity:
+    """Independent Python-regex differential pre-tokenizer, Unicode-category, offset, and hygiene parity (Issue #154)."""
+
+    EDGE_CASES = [
+        "",
+        " ",
+        "\t\n\r\x1c\x1d\x1e\x1f ",
+        "\u2581",
+        "\u2581\u2581",
+        "\u2581\u2581word",
+        "\u2581\u2581#tag",
+        "\u2581#tag",
+        "\u2581#.",
+        "\u2581@user",
+        "\u2581@!",
+        "\u2581.",
+        "\u2581_",
+        "\u2581<|user|>",
+        "\u2581\U0001f680",
+        "\u25810x1A",
+        "\u25810b1010",
+        "\u25810b2",
+        "\u25810xG",
+        "\u25811234",
+        "0xdeadBEEF+0b10110+0b2+0x+1234567",
+        "foo+bar@baz.com",
+        "\u2581foo+bar@baz.com",
+        "dev@apple.com",
+        "\u2581dev@apple.com",
+        "_a@b.com",
+        "+@b.com",
+        "123@b.com",
+        "0x1A@b.com",
+        "a+b@nodot+c@ok.com",
+        "dev@apple.com@other.com",
+        "foo.bar@baz",
+        "https://apple.com",
+        "https://ab.com/x?y=1#z",
+        "https://a.com/x?y=1#z",
+        "\u2581https://apple.com",
+        "ahttp://ab.com",
+        "(https://apple.com)",
+        "http://foo@bar.com",
+        "http://foo.1234567@b.com",
+        "http://localhost/foo@bar.com",
+        "<|endoftext|> <|user|> <|> a<|b <|unclosed <|a b|>",
+        "x\x1c\x1d\x1e\x1fy",
+        "\U0001f469\u200d\U0001f4bb\U0001f468\u200d\U0001f469\u200d\U0001f467\u200d\U0001f466\U0001f44d\U0001f3fd\u270c\U0001f3fb\u2600\ufe0f\u2600\ufe0e\U0001f680\u200da",
+        "a\u4e2db",
+        "\u4e2da",
+        "\u2581a\u4e2d",
+        "\u2581\u4e2da",
+        "\u4e2d'a",
+        "a\u4e2d'b",
+        "foo'bar foo\u2019bar foo' foo''bar don't've",
+        "\u2161\u2162\u2460 12\u0663\u0664 \u0661\u0662\u0663\u0664 a\u0301b \u0928\u092e\u0938\u094d\u0924\u0947 \u0c36\u0c4d\u0c30\u0c40\u0c36\u0c48\u0c32\u0c02",
+        "foo_bar \u2581foo_bar _foo_",
+    ]
+
+    def test_rust_pre_tokenize_matches_pure_python_regex_edge_cases(self) -> None:
+        py_pre = RegexPreTokenizer()
+        native = tokenizer_module._native_core
+        assert native is not None
+        with _PurePythonOracle(TestNativePipelineParity._make()):
+            py_results = [(sample, py_pre.pre_tokenize_with_offsets(sample)) for sample in self.EDGE_CASES]
+        for sample, py_tokens in py_results:
+            py_chunks = [pt.text for pt in py_tokens]
+            assert "".join(sample[pt.start : pt.end] for pt in py_tokens) == sample
+            rust_chunks = native.rust_pre_tokenize(sample)
+            assert rust_chunks == py_chunks, f"pre_tokenize mismatch for {sample!r}"
+
+    def test_native_tokens_ids_and_offsets_parity_edge_cases(self) -> None:
+        tok = TestNativePipelineParity._make()
+        assert tok._native_pipeline_kwargs() is not None
+        with _PurePythonOracle(tok) as py_tok:
+            assert py_tok._native_pipeline_kwargs() is None
+            assert py_tok.model._get_rust_trie() is None
+            ref_tokens = [py_tok.encode(t) for t in self.EDGE_CASES]
+            ref_ids = [py_tok.encode_to_ids(t) for t in self.EDGE_CASES]
+            ref_offsets = [
+                [(item.text, item.id, item.raw_span) for item in py_tok.encode_with_offsets(t)] for t in self.EDGE_CASES
+            ]
+            ref_ctrl = py_tok.encode("<|a\x1cb|>")
+        for sample, exp_toks, exp_ids, exp_off in zip(self.EDGE_CASES, ref_tokens, ref_ids, ref_offsets):
+            assert tok.encode(sample) == exp_toks, f"fused vs Python token mismatch for {sample!r}"
+            assert tok.encode(sample) == [item[0] for item in exp_off], f"token/offset mismatch for {sample!r}"
+            assert tok.encode_to_ids(sample) == exp_ids, f"fused vs Python id mismatch for {sample!r}"
+            assert tok.encode_to_ids(sample) == [item[1] for item in exp_off], f"id/offset mismatch for {sample!r}"
+            got_off = [(item.text, item.id, item.raw_span) for item in tok.encode_with_offsets(sample)]
+            assert got_off == exp_off, f"offset mismatch for {sample!r}"
+        assert tok.encode("<|a\x1cb|>") == ref_ctrl
+        assert tok.encode_batch(self.EDGE_CASES) == ref_tokens
+        assert tok.encode_to_ids_batch(self.EDGE_CASES) == ref_ids
+
+    def test_release_native_module_exposes_no_profile_hooks(self) -> None:
+        native = tokenizer_module._native_core
+        assert native is not None
+        if not hasattr(native, "rust_allocation_profile_viterbi"):
+            assert not hasattr(native, "rust_pretok_trigger_stats")
+            assert not hasattr(native, "rust_allocation_profile_native_batch")

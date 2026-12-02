@@ -5,6 +5,7 @@ pub mod c_abi;
 pub mod error;
 pub mod normalizer;
 pub mod pipeline;
+pub(crate) mod pretokenizer;
 pub mod rust_tokenizer;
 pub mod seed;
 pub mod trie;
@@ -62,6 +63,8 @@ fn uniqtoken_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(rust_profile_native_batch, m)?)?;
     #[cfg(feature = "allocation-profile")]
     m.add_function(wrap_pyfunction!(pipeline::rust_allocation_profile_native_batch, m)?)?;
+    #[cfg(feature = "allocation-profile")]
+    m.add_function(wrap_pyfunction!(pipeline::rust_pretok_trigger_stats, m)?)?;
     #[cfg(feature = "allocation-profile")]
     m.add_function(wrap_pyfunction!(viterbi::rust_allocation_profile_viterbi, m)?)?;
     #[cfg(feature = "allocation-profile")]

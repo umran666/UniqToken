@@ -7,8 +7,8 @@
 
 use crate::error::{CoreError, CoreResult};
 use crate::normalizer::normalize_inner;
-use crate::pipeline::get_full_pretok_regex;
-use crate::trie::RustPrefixTrie;
+use crate::pretokenizer::try_for_each_pretoken_span;
+use crate::trie::{CachedSegmentation, RustPrefixTrie};
 use crate::viterbi::decode_cached;
 use js_sys::{Array, Object, Reflect};
 use wasm_bindgen::prelude::*;
@@ -86,13 +86,21 @@ impl Engine {
     /// Encodes text into token pieces (never fails on content: byte fallback
     /// covers every Unicode scalar value).
     pub fn pieces(&self, text: &str) -> CoreResult<Vec<Piece>> {
+        self.pieces_with(text, |chunk| decode_cached(chunk, &self.trie, true).map_err(CoreError))
+    }
+
+    fn pieces_with(
+        &self,
+        text: &str,
+        mut decode_fn: impl FnMut(&str) -> CoreResult<CachedSegmentation>,
+    ) -> CoreResult<Vec<Piece>> {
         let normalized = normalize_inner(text, SPACE_CHAR, true, true, false, false, false, false)?;
-        let re = get_full_pretok_regex();
         let mut pieces = Vec::new();
-        for m in re.find_iter(&normalized) {
+        try_for_each_pretoken_span(&normalized, |s, e| {
+            let chunk = &normalized[s..e];
             // Cached per chunk: repeat visits (e.g. live re-renders) skip the
             // trie walk and Viterbi DP entirely.
-            let seg = decode_cached(m.as_str(), &self.trie, true).map_err(CoreError)?;
+            let seg = decode_fn(chunk)?;
             for (token, token_id, _start, _end) in seg.iter() {
                 let byte_fallback = is_byte_token(token);
                 pieces.push(Piece {
@@ -102,7 +110,8 @@ impl Engine {
                     byte_fallback,
                 });
             }
-        }
+            Ok(())
+        })?;
         Ok(pieces)
     }
 
@@ -242,5 +251,45 @@ mod tests {
         assert!(!is_byte_token("<0x0>"));
         assert!(!is_byte_token("hello"));
         assert!(!is_byte_token("<|unk|>"));
+    }
+
+    #[test]
+    fn scanner_handles_email_url_metaspace_and_zwj_emoji_unsnapped() {
+        let mut trie = RustPrefixTrie::default();
+        trie.insert("foo+bar@baz.com", -0.5, Some(0)).unwrap();
+        trie.insert("https://apple.com", -0.5, Some(1)).unwrap();
+        trie.insert("\u{2581}\u{2581}", -0.5, Some(2)).unwrap();
+        trie.insert("world", -0.5, Some(3)).unwrap();
+        trie.insert("👩\u{200d}💻", -0.5, Some(4)).unwrap();
+        trie.insert("(", -0.5, Some(5)).unwrap();
+        trie.insert(")", -0.5, Some(6)).unwrap();
+        trie.insert("<|unk|>", -5.0, Some(7)).unwrap();
+        let engine = Engine {
+            trie,
+            unk_id: 7,
+            vocab_size: 8,
+        };
+        let pieces = engine
+            .pieces("foo+bar@baz.com(https://apple.com)  world👩\u{200d}💻")
+            .expect("encode must succeed");
+        let tokens: Vec<&str> = pieces.iter().map(|p| p.token.as_str()).collect();
+        assert_eq!(
+            tokens,
+            vec!["foo+bar@baz.com", "(", "https://apple.com", ")", "\u{2581}\u{2581}", "world", "👩\u{200d}💻"]
+        );
+    }
+
+    #[test]
+    fn pieces_short_circuits_on_decode_error() {
+        let engine = engine();
+        let mut calls = 0usize;
+        let err = engine
+            .pieces_with("alpha beta gamma", |_chunk| {
+                calls += 1;
+                Err(CoreError("synthetic decode failure".to_string()))
+            })
+            .expect_err("must propagate decode error");
+        assert!(err.to_string().contains("synthetic decode failure"));
+        assert_eq!(calls, 1, "later chunks must not be decoded after first error");
     }
 }
