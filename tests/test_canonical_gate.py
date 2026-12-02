@@ -35,6 +35,7 @@ FINGERPRINT_A = {
 }
 FINGERPRINT_A_STORED = dict(FINGERPRINT_A, total_ram_gb=8)  # RAM compared at GB granularity
 FINGERPRINT_B = dict(FINGERPRINT_A, platform="Linux-6.8.0-x86_64", physical_cpus=4, logical_cpus=4)
+FIXED_NOW = datetime(2026, 10, 15, tzinfo=timezone.utc)
 
 
 def make_results(
@@ -98,7 +99,7 @@ class BaselineConstructionTests(unittest.TestCase):
             self.assertEqual(baseline["expiry"]["max_age_days"], 30)
 
             # Identical measurements must pass.
-            artifact, code = evaluate(baseline_path, source)
+            artifact, code = evaluate(baseline_path, source, now=FIXED_NOW)
             self.assertEqual(code, 0)
             self.assertEqual(artifact["status"], "pass")
 
@@ -124,7 +125,7 @@ class DecisionLogicTests(unittest.TestCase):
     def evaluate_against(self, results: dict, enforce: bool = False):
         """Write current results and evaluate them against the test's baseline."""
         current = write_json(self.root / "current.json", results)
-        return evaluate(self.baseline_path, current, enforce=enforce)
+        return evaluate(self.baseline_path, current, enforce=enforce, now=FIXED_NOW)
 
     def test_nominal_drop_within_noise_is_advisory(self) -> None:
         """Verify a threshold breach with overlapping intervals remains advisory."""
@@ -232,7 +233,7 @@ class DecisionLogicTests(unittest.TestCase):
     def test_expired_baseline_is_advisory(self) -> None:
         """Verify an expired baseline soft-skips comparison under enforcement."""
         baseline = json.loads(self.baseline_path.read_text(encoding="utf-8"))
-        past = datetime.now(timezone.utc) - timedelta(days=1)
+        past = FIXED_NOW - timedelta(days=1)
         baseline["expiry"]["expires_at"] = past.strftime("%Y-%m-%dT%H:%M:%SZ")
         write_json(self.baseline_path, baseline)
 

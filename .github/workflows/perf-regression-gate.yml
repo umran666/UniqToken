@@ -66,13 +66,13 @@ jobs:
       - name: Install package and benchmark dependencies
         run: |
           python -m pip install --upgrade pip maturin
-          python -m pip install -e . "psutil>=5.9" "sentencepiece>=0.1.99" "tokenizers>=0.22.0"
+          python -m pip install -e . "psutil>=5.9" "sentencepiece>=0.1.99" "tokenizers>=0.22.0" "tiktoken>=0.7.0"
 
       - name: Validate performance gate decision logic
         run: |
           python -m unittest tests.test_canonical_gate -v
 
-      - name: Run canonical benchmark (repeated measurements, #105 schema)
+      - name: Run canonical benchmark (repeated measurements, canonical schema)
         run: |
           python -m benchmarks.canonical_benchmark --output perf-gate/current
 
