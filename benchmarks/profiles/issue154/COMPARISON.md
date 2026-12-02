@@ -54,3 +54,9 @@ Result: `0` false emoji/special/url/email triggers on SentencePiece `▁` across
 | Batch Scaling (128 vs 1) | 1.07x | 1.36x | — |
 
 Comparator overall geomeans measured in the same Issue #154 Modal canonical run: `tiktoken` `5.086 MB/s`, `sentencepiece` `9.026 MB/s`, `tokenizers` `2.762 MB/s`.
+
+## 4. Receipt Integrity & Schema Notes
+
+- `benchmarks/profiles/issue154/REPORT.md` and `benchmarks/profiles/issue154/canonical/REPORT.md` are kept byte-identical to tool output so their `manifest.json` SHA-256 hashes remain verifiable.
+- **Scanner stage naming (`REPORT.md`):** For `perf/issue154-pretok-scanner`, `profile_text_native` times `scan_pretoken_spans` in that stage; the `Regex` column heading and `pretokenization_regex` JSON key are legacy names retained by `benchmarks/profile_hot_paths.py` for baseline schema comparability.
+- **Sample bounds & reproduction path (`canonical/REPORT.md`):** The `95% Range` heading / `throughput_ci_95_mb_s` JSON key emitted by `benchmarks/canonical_benchmark.py` stores observed minimum and maximum sample throughput across repetitions, not a 95% confidence interval. To reproduce Issue #154 canonical receipts without touching historical `benchmarks/canonical/issue153/`, pass `--output benchmarks/profiles/issue154/canonical` (or a fresh scratch directory).

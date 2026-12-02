@@ -6,7 +6,7 @@
 
 ## 1. Problem Statement & Baseline Evidence
 
-[`benchmarks/profiles/issue95/REPORT.md`](../../benchmarks/profiles/issue95/REPORT.md) shows that `pretokenization_regex` (`get_full_pretok_regex()` in `crates/uniqtoken_core/src/pipeline.rs`) is the dominant native stage across every measured workload on `main`:
+[`benchmarks/profiles/issue95/REPORT.md`](../../../benchmarks/profiles/issue95/REPORT.md) shows that `pretokenization_regex` (`get_full_pretok_regex()` in `crates/uniqtoken_core/src/pipeline.rs`) is the dominant native stage across every measured workload on `main`:
 
 | Workload | Normalized bytes | Regex median (ms) | Encode wall median (ms) | Regex share of encode wall |
 | --- | ---: | ---: | ---: | ---: |
@@ -16,7 +16,7 @@
 | `multilingual_batch` | 30496 | 18.533 | 24.277 | 76.3% |
 | `source_code_batch` | 42080 | 23.193 | 29.846 | 77.7% |
 
-In addition, [`c_abi.rs`](../../crates/uniqtoken_core/src/c_abi.rs) (`uniqtoken_encode`), [`wasm.rs`](../../crates/uniqtoken_core/src/wasm.rs) (`Engine::pieces`), and [`rust_tokenizer.rs`](../../crates/uniqtoken_core/src/rust_tokenizer.rs) (`RustTokenizer`, `rust_diagnostic_batch`) also invoke `get_full_pretok_regex()`.
+In addition, [`c_abi.rs`](../../../crates/uniqtoken_core/src/c_abi.rs) (`uniqtoken_encode`), [`wasm.rs`](../../../crates/uniqtoken_core/src/wasm.rs) (`Engine::pieces`), and [`rust_tokenizer.rs`](../../../crates/uniqtoken_core/src/rust_tokenizer.rs) (`RustTokenizer`, `rust_diagnostic_batch`) also invoke `get_full_pretok_regex()`.
 
 ## 2. Goals, Non-Goals & Mandatory Constraints
 
@@ -24,7 +24,7 @@ In addition, [`c_abi.rs`](../../crates/uniqtoken_core/src/c_abi.rs) (`uniqtoken_
 - Replace the monolithic 13-branch alternating regex (`get_full_pretok_regex()`) in all production paths (`pipeline.rs`, `rust_tokenizer.rs`, `c_abi.rs`, `wasm.rs`) with a shared deterministic UTF-8/ASCII scanner in `crates/uniqtoken_core/src/pretokenizer.rs`.
 - Preserve **100% bit-for-bit token, boundary, and offset parity** with both `get_full_pretok_regex()` and Python `RegexPreTokenizer` (for `_native_pretok_parity == true`).
 - Deliver measurable end-to-end throughput speedups and large `pretokenization_regex` stage reductions across short, medium, long, multilingual, and source-code workloads, without regressing short inputs.
-- Measure exact cold-matcher trigger frequency on all benchmark workloads (`short`, `medium`, `long`, `multilingual`, `source_code`) behind opt-in instrumentation (`#[cfg(any(test, feature = "allocation-profile"))]`).
+- Measure exact cold-matcher trigger frequency on all benchmark workloads (`short`, `medium`, `long`, `multilingual`, `source_code`) behind opt-in instrumentation (`#[cfg(any(test, all(feature = "python", feature = "allocation-profile")))]`).
 
 ### Non-Goals & Hard Constraints
 - Preserve `snap_spans_to_graphemes` `#[cfg(feature = "python")]` feature gating and existing unsnapped span semantics for `c_abi` (`--no-default-features --features c_abi`) and `wasm` (`--no-default-features --features wasm`).
