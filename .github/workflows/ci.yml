@@ -72,6 +72,14 @@ jobs:
           python -c "import glob, subprocess, sys; wheels = glob.glob('dist/uniqtoken_core*.whl'); assert len(wheels) == 1, wheels; print('Installing:', wheels[0]); subprocess.check_call([sys.executable, '-m', 'pip', 'install', '--force-reinstall', wheels[0]])"
           python -I -c "import importlib.metadata, uniqtoken, uniqtoken_core; assert uniqtoken.__version__ == '1.0.0'; assert importlib.metadata.version('uniqtoken-core') == '1.0.0'; assert hasattr(uniqtoken_core, 'RustPrefixTrie')"
 
+      - name: Verify the release wheel excludes opt-in profiling hooks
+        run: >-
+          python -I -c "import uniqtoken_core as core; from uniqtoken_core import uniqtoken_core as extension;
+          hooks = {'rust_allocation_profile_native_batch', 'rust_allocation_profile_viterbi',
+          'rust_pretok_trigger_stats', 'rust_profile_boundary'};
+          leaked = hooks.intersection(set(dir(core)) | set(dir(extension)));
+          assert not leaked, sorted(leaked)"
+
       - name: Install UniqToken Tokenizer (Editable)
         run: |
           python -m pip install -e ".[test]"
@@ -87,6 +95,11 @@ jobs:
       - name: Type Check (Mypy)
         run: |
           python -m mypy uniqtoken
+
+      - name: Test native scanner against the Python reference
+        run: |
+          python -c "from uniqtoken.tokenizer import _native_core; assert hasattr(_native_core, 'rust_encode_text_native')"
+          python -m pytest -q tests/test_native_pipeline.py
 
       - name: Run Full Test Suite (Unit & Property Fuzzing)
         run: |

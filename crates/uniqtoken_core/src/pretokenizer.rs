@@ -1,7 +1,7 @@
 //! Deterministic UTF-8/ASCII pre-tokenizer scanner (issue #154).
 //!
-//! Replaces the monolithic alternating regex on hot paths while preserving exact
-//! left-to-right alternation parity, $O(n)$ worst-case execution, and zero
+//! Replaces the monolithic alternating regex on hot paths while preserving
+//! left-to-right alternation order, $O(n)$ worst-case execution, and zero
 //! false emoji triggers on SentencePiece metaspace (`U+2581`, UTF-8 `E2 96 81`).
 
 #![cfg_attr(test, allow(dead_code))]
@@ -50,7 +50,7 @@ const ASCII_FLAGS: [u8; 128] = {
 };
 
 static SPECIAL_RE: OnceLock<Regex> = OnceLock::new();
-static URL_RE: OnceLock<Regex> = OnceLock::new();
+static URL_HOST_RE: OnceLock<Regex> = OnceLock::new();
 static EMAIL_DOMAIN_RE: OnceLock<Regex> = OnceLock::new();
 static EMOJI_RE: OnceLock<Regex> = OnceLock::new();
 
@@ -60,13 +60,26 @@ fn special_re() -> &'static Regex {
 }
 
 #[inline]
-fn url_re() -> &'static Regex {
-    URL_RE.get_or_init(|| {
-        Regex::new(
-            r"\Ahttps?://[a-zA-Z0-9][-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b(?:[-a-zA-Z0-9()@:%_\+.~#?&/=]*)",
-        )
+fn url_end(text: &str) -> Option<usize> {
+    // Python re defines a word character as a Unicode letter, number, or '_'.
+    // Capture the last host character so we can inspect the next character
+    // without consuming it as part of the URL.
+    let host = URL_HOST_RE.get_or_init(|| {
+        Regex::new(concat!(
+            r"\Ahttps?://[a-zA-Z0-9][-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z0-9()]{0,5}",
+            r"(?:([a-zA-Z0-9])(?:[^\p{L}\p{N}_]|\z)|([()])[\p{L}\p{N}_])",
+        ))
         .unwrap()
-    })
+    });
+    let matched = host.captures(text)?;
+    let mut end = matched.get(1).or_else(|| matched.get(2))?.end();
+    for &b in &text.as_bytes()[end..] {
+        if !(b.is_ascii_alphanumeric() || b"-()@:%_+.~#?&/=".contains(&b)) {
+            break;
+        }
+        end += 1;
+    }
+    Some(end)
 }
 
 #[inline]
@@ -553,9 +566,9 @@ fn try_for_each_pretoken_span_observed<O: ScanObserver, E>(
         // 2. url: checked at 'h' before email or word commitment.
         if b == b'h' && (bytes[pos..].starts_with(b"http://") || bytes[pos..].starts_with(b"https://")) {
             obs.on_url_candidate();
-            if let Some(m) = url_re().find(&text[pos..]) {
+            if let Some(url_len) = url_end(&text[pos..]) {
                 obs.on_url_matched();
-                let end = pos + m.end();
+                let end = pos + url_len;
                 obs.on_token_emitted();
                 emit(pos, end)?;
                 pos = end;
@@ -689,7 +702,7 @@ pub(crate) fn for_each_pretoken_span(text: &str, mut emit: impl FnMut(usize, usi
 
 #[cfg(any(test, feature = "python"))]
 pub(crate) fn scan_pretoken_spans(text: &str) -> Vec<(usize, usize)> {
-    let mut spans = Vec::with_capacity(text.len() / 4 + 1);
+    let mut spans = Vec::new();
     for_each_pretoken_span(text, |s, e| spans.push((s, e)));
     spans
 }
@@ -702,7 +715,7 @@ pub(crate) fn count_pretoken_trigger_stats_for(text: &str, stats: &mut ScanTrigg
 
 #[cfg(test)]
 pub(crate) fn scan_pretoken_spans_with_stats(text: &str) -> (Vec<(usize, usize)>, ScanTriggerStats) {
-    let mut spans = Vec::with_capacity(text.len() / 4 + 1);
+    let mut spans = Vec::new();
     let mut stats = ScanTriggerStats::default();
     let mut obs = CountingObserver(&mut stats);
     let _ = try_for_each_pretoken_span_observed(text, &mut obs, |s, e| {
@@ -765,6 +778,32 @@ mod tests {
             .collect()
     }
 
+    fn fuzz_oracle_spans(text: &str, python_word: &Regex) -> Vec<(usize, usize)> {
+        let oracle = get_full_pretok_regex();
+        let mut spans = Vec::new();
+        let mut pos = 0;
+        while pos < text.len() {
+            let suffix = &text[pos..];
+            let mut len = oracle.find(suffix).unwrap().end();
+            if suffix.starts_with("http://") || suffix.starts_with("https://") {
+                if let Some(boundary) = suffix.find(|ch: char| !ch.is_ascii()) {
+                    // The URL grammar is ASCII. At the first non-ASCII scalar,
+                    // give the original regex the Python word-boundary context:
+                    // EOF acts as a nonword, and '_' is a word but cannot finish
+                    // a TLD. The sentinel itself cannot belong to the real URL.
+                    let mut ascii = suffix[..boundary].to_owned();
+                    if python_word.is_match(&suffix[boundary..]) {
+                        ascii.push('_');
+                    }
+                    len = oracle.find(&ascii).unwrap().end().min(boundary);
+                }
+            }
+            spans.push((pos, pos + len));
+            pos += len;
+        }
+        spans
+    }
+
     #[test]
     fn test_emoji_candidate_excludes_metaspace_and_triggers_only_emoji() {
         assert!(!is_emoji_candidate_at("\u{2581}".as_bytes(), 0));
@@ -789,6 +828,43 @@ mod tests {
         assert!(!is_emoji_candidate_at(&[0xE2], 0));
         assert!(!is_emoji_candidate_at(&[0xE2, 0x98], 0));
         assert!(!is_emoji_candidate_at(&[0xF0, 0x9F, 0x8C], 0));
+    }
+
+    #[test]
+    fn span_capacity_tracks_emitted_spans_for_long_words() {
+        let word = "a".repeat(1 << 20);
+        let spans = scan_pretoken_spans(&word);
+        assert_eq!(spans, [(0, word.len())]);
+        assert_eq!(spans.capacity(), scan_pretoken_spans("a").capacity());
+    }
+
+    #[test]
+    fn url_host_uses_python_word_boundaries() {
+        for (text, expected) in [
+            ("http://ab.co", Some("http://ab.co")),
+            ("http://ab.co\u{203f}", Some("http://ab.co")),
+            ("http://ab.co\u{0301}", Some("http://ab.co")),
+            ("http://ab.co\u{200c}", Some("http://ab.co")),
+            ("http://ab.co²", None),
+            ("http://ab.co漢", None),
+            ("http://ab.co_", None),
+            ("http://ab.()\u{203f}", None),
+            ("http://ab.()²", Some("http://ab.()")),
+            ("http://ab.()_x", Some("http://ab.()_x")),
+            ("https://ab.co/a_1?x=y&z=2#n漢", Some("https://ab.co/a_1?x=y&z=2#n")),
+            ("http://ab.cd.ef\u{203f}", Some("http://ab.cd.ef")),
+        ] {
+            assert_eq!(url_end(text).map(|end| &text[..end]), expected, "{text}");
+        }
+
+        // The old Rust regex treated UNDERTIE as a word character. This URL
+        // boundary intentionally follows the Python reference instead.
+        let text = "http://ab.co\u{203f}";
+        let chunks = |spans: Vec<(usize, usize)>| {
+            spans.into_iter().map(|(s, e)| &text[s..e]).collect::<Vec<_>>()
+        };
+        assert_eq!(chunks(oracle_spans(text)), ["http", ":", "/", "/", "ab", ".", "co", "\u{203f}"]);
+        assert_eq!(chunks(scan_pretoken_spans(text)), ["http://ab.co", "\u{203f}"]);
     }
 
     #[test]
@@ -919,6 +995,7 @@ mod tests {
 
     #[test]
     fn test_differential_fuzz_against_regex_oracle() {
+        let python_word = Regex::new(r"\A[\p{L}\p{N}_]").unwrap();
         let fragments = [
             "a", "Z", "h", "http://", "https://", "ab.com/x?a=1", "a.com", "@", ".com",
             "+", "-", ".", "_", "'", "’", "<", "|", ">", "<|", "|>", "<|end|>",
@@ -953,7 +1030,7 @@ mod tests {
             }
             assert_eq!(
                 scan_pretoken_spans(&text),
-                oracle_spans(&text),
+                fuzz_oracle_spans(&text, &python_word),
                 "fuzz parity mismatch on case #{case_idx}: {text:?}"
             );
         }

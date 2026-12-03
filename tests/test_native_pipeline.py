@@ -12,13 +12,16 @@ from __future__ import annotations
 import dataclasses
 import random
 from typing import List
+from unittest.mock import patch
 
 import pytest
 
 import uniqtoken.tokenizer as tokenizer_module
 from uniqtoken.batch_collator import BatchCollator
-from uniqtoken.pre_tokenizer import RegexPreTokenizer
+from uniqtoken.byte_codec import ByteFallbackEngine
+from uniqtoken.pre_tokenizer import Normalizer, RegexPreTokenizer
 from uniqtoken.tokenizer import CustomTokenizer
+from uniqtoken.unigram_trainer import UnigramModel
 
 try:
     HAS_NATIVE = hasattr(tokenizer_module._native_core, "rust_encode_text_native")
@@ -308,9 +311,9 @@ class TestIssue154ScannerParity:
         py_pre = RegexPreTokenizer()
         native = tokenizer_module._native_core
         assert native is not None
-        with _PurePythonOracle(TestNativePipelineParity._make()):
-            py_results = [(sample, py_pre.pre_tokenize_with_offsets(sample)) for sample in self.EDGE_CASES]
-        for sample, py_tokens in py_results:
+        for sample in self.EDGE_CASES:
+            # The offset pre-tokenizer always uses its Python regex.
+            py_tokens = py_pre.pre_tokenize_with_offsets(sample)
             py_chunks = [pt.text for pt in py_tokens]
             assert "".join(sample[pt.start : pt.end] for pt in py_tokens) == sample
             rust_chunks = native.rust_pre_tokenize(sample)
@@ -319,7 +322,9 @@ class TestIssue154ScannerParity:
     def test_native_tokens_ids_and_offsets_parity_edge_cases(self) -> None:
         tok = TestNativePipelineParity._make()
         assert tok._native_pipeline_kwargs() is not None
-        with _PurePythonOracle(tok) as py_tok:
+        # A fresh model keeps Python's cached segmentations out of the native offset comparison.
+        oracle = CustomTokenizer(tok.normalizer, tok.pre_tokenizer, dataclasses.replace(tok.model))
+        with _PurePythonOracle(oracle) as py_tok:
             assert py_tok._native_pipeline_kwargs() is None
             assert py_tok.model._get_rust_trie() is None
             ref_tokens = [py_tok.encode(t) for t in self.EDGE_CASES]
@@ -339,9 +344,48 @@ class TestIssue154ScannerParity:
         assert tok.encode_batch(self.EDGE_CASES) == ref_tokens
         assert tok.encode_to_ids_batch(self.EDGE_CASES) == ref_ids
 
-    def test_release_native_module_exposes_no_profile_hooks(self) -> None:
+        # Rows with control-token syntax send the whole mixed batch through per-row encoding.
+        eligible = [i for i, text in enumerate(self.EDGE_CASES) if not tok._requires_python_security(text)]
+        texts = [self.EDGE_CASES[i] for i in eligible]
         native = tokenizer_module._native_core
         assert native is not None
-        if not hasattr(native, "rust_allocation_profile_viterbi"):
-            assert not hasattr(native, "rust_pretok_trigger_stats")
-            assert not hasattr(native, "rust_allocation_profile_native_batch")
+        with patch.object(native, "rust_encode_text_native_batch", wraps=native.rust_encode_text_native_batch) as batch:
+            assert tok.encode_batch(texts) == [ref_tokens[i] for i in eligible]
+            batch.assert_called_once()
+        with patch.object(
+            native, "rust_encode_text_native_ids_batch", wraps=native.rust_encode_text_native_ids_batch
+        ) as ids_batch:
+            assert tok.encode_to_ids_batch(texts) == [ref_ids[i] for i in eligible]
+            ids_batch.assert_called_once()
+
+    @pytest.mark.parametrize("byte_fallback", [False, True])
+    def test_url_boundary_tokens_ids_and_raw_spans(self, byte_fallback: bool) -> None:
+        url = "http://ab.co"
+        pieces = ["<|unk|>", url, "http", ":", "/", "ab", ".", "co", "\u203f", "!", "α"]
+        vocab = dict.fromkeys(pieces, -1.0)
+        if byte_fallback:
+            vocab.update({ByteFallbackEngine.byte_to_token(i): -20.0 for i in range(256)})
+        ids = {piece: i for i, piece in enumerate(vocab)}
+        model = UnigramModel(vocab, ids, dict(enumerate(vocab)), ["<|unk|>"], byte_fallback=byte_fallback)
+        tok = CustomTokenizer(Normalizer(), RegexPreTokenizer(), model)
+        # UNDERTIE and punctuation end the URL. A Unicode letter continues the word.
+        cases = [
+            (url + "\u203f", [url, "\u203f"]),
+            (url, [url]),
+            (url + "!", [url, "!"]),
+            (url + "α", ["http", ":", "/", "/", "ab", ".", "co", "α"]),
+        ]
+        for text, expected in cases:
+            assert tok.encode(text) == expected
+            assert tok.encode_to_ids(text) == [ids[piece] for piece in expected]
+            offsets = tok.encode_with_offsets(text)
+            start = 0
+            for token, piece in zip(offsets, expected):
+                end = start + len(piece)
+                assert (token.text, token.id, token.raw_span) == (piece, ids[piece], (start, end))
+                start = end
+            assert len(offsets) == len(expected) and start == len(text)
+        assert tok.encode_batch([text for text, _ in cases]) == [expected for _, expected in cases]
+        assert tok.encode_to_ids_batch([text for text, _ in cases]) == [
+            [ids[piece] for piece in expected] for _, expected in cases
+        ]

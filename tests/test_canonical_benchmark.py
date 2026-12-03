@@ -40,6 +40,26 @@ RECEIPTS_153_DIR = ROOT / "benchmarks" / "canonical" / "issue153"
 
 
 class CanonicalBenchmarkTests(unittest.TestCase):
+    def test_populated_output_is_rejected_before_probing_or_training(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cb, "check_baseline_availability") as probe:
+            out = Path(tmp)
+            originals = {name: name.encode() for name in ("results.json", "REPORT.md", "manifest.json")}
+            for name, contents in originals.items():
+                (out / name).write_bytes(contents)
+            with self.assertRaisesRegex(FileExistsError, "fresh directory"):
+                cb.execute_canonical_benchmark(out)
+            probe.assert_not_called()
+            self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()}, originals)
+
+    def test_report_renders_legacy_receipts_with_the_measured_units(self) -> None:
+        receipt = json.loads((RECEIPTS_153_DIR / "results.json").read_bytes())
+        report = cb.generate_canonical_report(receipt)
+        self.assertIn("Raw UTF-8 input MB/s", report)
+        self.assertIn("observed min/max", report)
+        self.assertNotIn("95% Range", report)
+        self.assertIn("--output perf-gate/issue153-rerun", report)
+        self.assertNotIn("--output benchmarks/canonical", report)
+
     def test_geomean_math(self) -> None:
         self.assertEqual(geomean([]), 0.0)
         self.assertEqual(geomean([0.0, 1.0]), 0.0)
@@ -190,6 +210,7 @@ class CanonicalBenchmarkTests(unittest.TestCase):
             with mock.patch.object(sys, "stdin", stdin), mock.patch.object(sys, "stdout", stdout):
                 run_worker_cell("uniqtoken", str(paths["uniqtoken"]), warmup=1, repetitions=1, iterations=1)
             payload = json.loads(stdout.getvalue().strip().splitlines()[-1])
+            self.assertEqual(payload["raw_input_bytes"], 44)
             self.assertEqual(payload["normalized_input_bytes"], len(sample.encode("utf-8")))
 
     def test_probe_uniqtoken_engine_returns_valid_tuple(self) -> None:
@@ -288,7 +309,7 @@ class CanonicalBenchmarkTests(unittest.TestCase):
 
                 with self.assertRaisesRegex(RuntimeError, "reached_parity_gate"):
                     cb.execute_canonical_benchmark(
-                        out_dir,
+                        Path(tmp) / "next-run",
                         warmup=1,
                         repetitions=1,
                         iterations=1,

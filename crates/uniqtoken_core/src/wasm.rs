@@ -292,4 +292,17 @@ mod tests {
         assert!(err.to_string().contains("synthetic decode failure"));
         assert_eq!(calls, 1, "later chunks must not be decoded after first error");
     }
+
+    #[test]
+    fn pieces_decodes_separate_raw_spans_inside_a_grapheme() {
+        let engine = engine();
+        let mut chunks = Vec::new();
+        engine
+            .pieces_with("q\u{0301}", |chunk| {
+                chunks.push(chunk.to_owned());
+                decode_cached(chunk, &engine.trie, true).map_err(CoreError)
+            })
+            .unwrap();
+        assert_eq!(chunks, ["q", "\u{0301}"]);
+    }
 }

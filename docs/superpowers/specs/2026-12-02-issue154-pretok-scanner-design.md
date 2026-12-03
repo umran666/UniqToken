@@ -22,7 +22,7 @@ In addition, [`c_abi.rs`](../../../crates/uniqtoken_core/src/c_abi.rs) (`uniqtok
 
 ### Goals
 - Replace the monolithic 13-branch alternating regex (`get_full_pretok_regex()`) in all production paths (`pipeline.rs`, `rust_tokenizer.rs`, `c_abi.rs`, `wasm.rs`) with a shared deterministic UTF-8/ASCII scanner in `crates/uniqtoken_core/src/pretokenizer.rs`.
-- Preserve **100% bit-for-bit token, boundary, and offset parity** with both `get_full_pretok_regex()` and Python `RegexPreTokenizer` (for `_native_pretok_parity == true`).
+- Exercise token, boundary, and offset parity against the legacy Rust oracle and the independent Python reference. URL host termination follows Python’s word-character rule (Unicode letters, numbers, or ASCII underscore). This corrects a legacy Rust disagreement before U+203F UNDERTIE and combining marks. The Rust and interpreter Unicode versions can differ for newly assigned characters.
 - Deliver measurable end-to-end throughput speedups and large `pretokenization_regex` stage reductions across short, medium, long, multilingual, and source-code workloads, without regressing short inputs.
 - Measure exact cold-matcher trigger frequency on all benchmark workloads (`short`, `medium`, `long`, `multilingual`, `source_code`) behind opt-in instrumentation (`#[cfg(any(test, all(feature = "python", feature = "allocation-profile")))]`).
 
@@ -30,7 +30,7 @@ In addition, [`c_abi.rs`](../../../crates/uniqtoken_core/src/c_abi.rs) (`uniqtok
 - Preserve `snap_spans_to_graphemes` `#[cfg(feature = "python")]` feature gating and existing unsnapped span semantics for `c_abi` (`--no-default-features --features c_abi`) and `wasm` (`--no-default-features --features wasm`).
 - Keep `get_full_pretok_regex()` strictly under `#[cfg(test)]` as a differential parity oracle (absent from production/release builds).
 - Leave legacy `rust_encode_text_batch` (`pre_tokenize_native` / `get_pretok_regex()`, `#[cfg(feature = "python")]`) untouched so public API semantics remain unchanged.
-- Do not change normalization, tokenization semantics, public APIs, or offset contracts.
+- Preserve normalization, public APIs, and offset contracts. The URL host-boundary correction above applies across native entry points.
 - Keep production cold matchers lazily compiled and reused once via `std::sync::OnceLock<regex::Regex>` (never reconstructed per token or per call), and guarantee $O(n)$ linear worst-case time across adversarial inputs.
 - Keep zero test-only code, oracle regexes, or always-on profiling counters in production builds.
 
@@ -103,7 +103,7 @@ This check runs only when the scanner enters the non-ASCII path at `pos` on `0xE
 ### 4.2 Cold Matchers (Compiled & Reused via `OnceLock<Regex>`)
 All cold matchers use `\A` anchors so `.find(&text[pos..])` tests **only** at byte offset `pos` and fails immediately on the first mismatch without scanning to EOF:
 - `SPECIAL_RE`: `\A<\|[^\s|]+\|>` — invoked only at `pos` when `bytes[pos] == b'<' && bytes.get(pos + 1) == Some(&b'|')`.
-- `URL_RE`: `\Ahttps?://[a-zA-Z0-9][-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b(?:[-a-zA-Z0-9()@:%_\+.~#?&/=]*)` — invoked only at `pos` when `bytes[pos] == b'h'` and `bytes.get(pos..)` starts with `b"http://"` or `b"https://"`.
+- `URL_HOST_RE` anchors the bounded host at the current HTTP(S) prefix. `url_end` obtains the host end from a capture and consumes the existing ASCII URL tail.
 - `EMAIL_DOMAIN_RE`: `\A@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+` — invoked at `at_pos` after `EMAIL_LOCAL` bytes `[a-zA-Z0-9_.+-]+` reach `at_pos`.
 - `EMOJI_RE`: `\A(?:[\U0001F300-\U0001FAFF]|[\u2600-\u26FF]|[\u2700-\u27BF])(?:[\uFE0E\uFE0F])?(?:[\U0001F3FB-\U0001F3FF])?(?:\u200D(?:[\U0001F300-\U0001FAFF]|[\u2600-\u26FF]|[\u2700-\u27BF])(?:[\uFE0E\uFE0F])?(?:[\U0001F3FB-\U0001F3FF])?)*` — invoked only when `is_emoji_candidate_at(bytes, pos)` is `true`.
 
@@ -114,7 +114,7 @@ Before the main loop, initialize `next_at: Option<usize> = text.find('@')` (`mem
 - When `next_at` is `None` (no `'@'` in string), email lookup is bypassed in $O(1)$ everywhere.
 - At any `pos`:
   1. **Special token (`<|`)**: if `bytes[pos] == b'<' && bytes.get(pos + 1) == Some(&b'|')`, run `SPECIAL_RE.find(&text[pos..])`.
-  2. **URL at actual start (`h`)**: before committing any `word` or `email` starting at `pos`, if `bytes[pos] == b'h' && (text[pos..].starts_with("http://") || text[pos..].starts_with("https://"))`, run `URL_RE.find(&text[pos..])`. Matching begins at `'h'`, never at `://`. If `URL_RE` fails (e.g. missing/invalid TLD), execution falls through cleanly to email/word at `'h'`. Because `URL_RE` host syntax excludes `'/'`, any failed host scan stops before any later `http://`, guaranteeing $O(n)$ total failed URL work across the string.
+  2. **URL at actual start (`h`)**: Before committing a word or email, call `url_end` on a literal `http://` or `https://` prefix. A failed host match falls through to the remaining branches. The host grammar bounds lookahead and excludes slashes.
   3. **Email deferred candidate check before word/number/punct commit**: while `next_at` is `Some(at)` with `at <= pos`, advance `next_at = find_byte_from(bytes, b'@', pos + 1)` (Wait: if `pos == at`, `@` itself cannot start `email` since `[a-zA-Z0-9_.+-]+` is non-empty, so searching `pos + 1` avoids checking `'@'`). Then if `next_at` is `Some(at)` (`at > pos`) and `pos >= email_fail_until` and `is_email_local_byte(bytes[pos])`:
      - Advance `k` from `pos` while `k < at && is_email_local_byte(bytes[k])`.
      - If `k < at` (a non-`EMAIL_LOCAL` byte blocks reaching `at`), no index in `pos..=k` can start an email; set `email_fail_until = k + 1` and fall through.
@@ -126,7 +126,7 @@ Before the main loop, initialize `next_at: Option<usize> = text.find('@')` (`mem
 - Each byte `k` is visited at most once by `EMAIL_LOCAL` forward scanning because both failure paths (`k < at` and invalid domain at `at`) advance `email_fail_until` strictly past `k`/`at`.
 - `EMAIL_DOMAIN_RE` runs at most once per distinct `'@'` in the input.
 - `SPECIAL_RE` stops at the first `\s` or `'|'`, visiting each byte before `'|'` at most twice.
-- `URL_RE` stops at `{1,256}` host bound or `'/'`, never overlapping the next `"http://"`.
+- `URL_HOST_RE` stops at `{1,256}` host bound or `'/'`, never overlapping the next `"http://"`.
 - Every hot-path loop (`word`, `cjk`, `hex_number`, `number`, `space_marker`, `whitespace`, `punctuation`) strictly advances `pos` by `>= 1` byte without backtracking.
 
 ### 4.4 Common Path Scanning & Caller Integration
@@ -151,7 +151,7 @@ All Rust/release builds and heavy test/benchmark runs execute on Modal Linux CPU
    - Rust unit tests comparing `scan_pretoken_spans(s)` directly against `get_full_pretok_regex().find_iter(s)` and `try_for_each_pretoken_span` short-circuiting on callback error (`pretokenizer.rs`, `c_abi.rs`, `wasm.rs`).
    - Python tests (`tests/test_native_pipeline.py`, `tests/test_rust_parity.py`, `tests/test_unicode_graphemes.py`) unchanged and passing, plus `TestIssue154ScannerParity` comparing fused native execution against an independent pure-Python `_PurePythonOracle` (bypassing `rust_pre_tokenize`, `rust_normalize*`, and `rust_viterbi*`) across token strings, normalized boundaries, and offsets.
 2. **Unicode-category exhaustive & targeted tests:**
-   - Exhaustive Rust test sweeping **all 1,114,112 Unicode scalar values (`\u{0}`..=char::MAX`)** against `get_full_pretok_regex()` across 8 context templates (`"\u{2581}{c}"`, `" {c}"`, `"#{c}"`, `"@{c}"`, `"a{c}b"`, `"a'{c}"`, `"12{c}"`, `"{c}"`) to prove exact parity on `Nl`, `No`, `Nd`, CJK, Indic, combining marks (`Mn`/`Mc`/`Me`), `\u{200D}`, and whitespace/control separators (`\s`, `\x1c-\x1f`).
+   - Exhaustive Rust test sweeping **all 1,112,064 Unicode scalar values (`\u{0}`..=char::MAX`)** against `get_full_pretok_regex()` across 8 context templates (`"\u{2581}{c}"`, `" {c}"`, `"#{c}"`, `"@{c}"`, `"a{c}b"`, `"a'{c}"`, `"12{c}"`, `"{c}"`) to prove exact parity on `Nl`, `No`, `Nd`, CJK, Indic, combining marks (`Mn`/`Mc`/`Me`), `\u{200D}`, and whitespace/control separators (`\s`, `\x1c-\x1f`).
    - Grapheme-snapping parity tests on Devanagari (`क्` virama, `नमस्ते`), Telugu (`శ్రీశైలం`), Tamil, Bengali, Thai, Khmer, Regional Indicator flags, and ZWJ sequences.
 3. **Targeted regression tests:**
    - Repeated `\u{2581}` (`"▁"`, `"▁▁word"`, `"▁▁#tag"`, `"▁."`, `"▁_"`, `"▁<|user|>"`, `"▁🚀"`, `"▁0x1A"`, `"▁0b2"`, `"▁0xG"`, `"▁1234"`).
@@ -160,7 +160,7 @@ All Rust/release builds and heavy test/benchmark runs execute on Modal Linux CPU
    - Special tokens (`"<|endoftext|>"`, `"<|>"`, `"a<|b"`, `"<|unclosed"`, `"<|a\x1cb|>"`), emoji + skin tones + variation selectors + ZWJ sequences (`"👩‍💻"`, `"👨‍👩‍👧‍👦"`, `"👍🏽"`, `"✌🏻"`, `"☀\u{fe0f}"`).
    - Bounds safety (`is_emoji_candidate_at` at `pos == bytes.len()`, `pos > bytes.len()`, truncated prefixes) and linear-time adversarial stress tests (`"a+".repeat(20_000) + "@nodot"`, `"http://".repeat(5_000)`, `"<|".repeat(5_000)`).
 4. **Differential fuzzing against the regex oracle:**
-   - Deterministic multi-seed PRNG differential fuzz test in `crates/uniqtoken_core/src/pretokenizer.rs` generating 2,500 adversarial UTF-8 strings (biasing `▁`, `@`, `+`, `-`, `.`, `_`, `0x`, `0b`, digits, `http://`, `<|`, `|>`, `'`, `’`, CJK, Indic + combining marks, `\u{200D}`, emoji, `\x1c-\x1f`, `\r\n`, random valid scalar values) asserting `scan_pretoken_spans(s) == oracle_spans(s)`.
+   - Fixed-seed PRNG differential fuzz test in `crates/uniqtoken_core/src/pretokenizer.rs` generating 2,500 adversarial UTF-8 strings (biasing `▁`, `@`, `+`, `-`, `.`, `_`, `0x`, `0b`, digits, `http://`, `<|`, `|>`, `'`, `’`, CJK, Indic + combining marks, `\u{200D}`, emoji, `\x1c-\x1f`, `\r\n`, random valid scalar values) comparing scanner spans with the regex oracle adjusted for the Python URL host boundary.
    - Python Hypothesis suite (`tests/fuzz/test_hypothesis_tokenizer.py`) + existing `TestNativePipelineParity::test_fuzz_parity`.
 5. **All feature configurations & targets:**
    - `cargo check --manifest-path crates/uniqtoken_core/Cargo.toml --all-targets`

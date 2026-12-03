@@ -13,6 +13,8 @@
 /benchmarks/memory/issue104/** -text whitespace=cr-at-eol
 /benchmarks/canonical/issue105/** -text whitespace=cr-at-eol
 /benchmarks/canonical/issue153/** -text whitespace=cr-at-eol
+/benchmarks/profiles/issue154/** text eol=lf
+/benchmarks/profiles/issue154/baseline_profile/** -text whitespace=cr-at-eol
 /benchmarks/canonical/gate-baseline.json -text
 /benchmarks/canonical/gate-comparison.json -text
 /benchmarks/merge_engine/issue112-113/** -text whitespace=cr-at-eol

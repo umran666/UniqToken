@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "provenance": "Hashes recorded when the original clean-base scratch files were recovered.",
+  "sha256": {
+    "REPORT.md": "d62d82b5e448515eed8e16ee41bd9aba84e23a44dd627bb48bfbce733bef2cb3",
+    "results.json": "6fab565277242153016c67eaef7804a1e70c9a9b79792e2e074e9156ca8e5266"
+  }
+}

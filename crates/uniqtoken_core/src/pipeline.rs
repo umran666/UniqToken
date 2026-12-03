@@ -931,14 +931,12 @@ fn profile_text_native(
     ns[2] = start.elapsed().as_nanos() as u64;
     let start = Instant::now();
     let spans = snap_spans_to_graphemes(&normalized, &spans);
-    let chunks: Vec<String> = spans.into_iter()
-        .map(|(s, e)| normalized[s..e].to_string()).collect();
     ns[3] = start.elapsed().as_nanos() as u64;
     let mut tokens = Vec::new();
     let mut ids = Vec::new();
-    for chunk in chunks {
+    for (s, e) in spans {
         let start = Instant::now();
-        let seg = decode_cached(&chunk, trie, byte_fallback).map_err(CoreError)?;
+        let seg = decode_cached(&normalized[s..e], trie, byte_fallback).map_err(CoreError)?;
         ns[4] += start.elapsed().as_nanos() as u64;
         let start = Instant::now();
         for (token, token_id, ..) in seg.iter() {
@@ -950,8 +948,8 @@ fn profile_text_native(
     Ok((tokens, ids, ns))
 }
 
-/// Per-row elapsed timing in nanoseconds: security, normalization, regex,
-/// grapheme snapping and chunk copies, cached segmentation, output copies.
+/// Per-row elapsed timing in nanoseconds for the security gate, normalization,
+/// pre-tokenization, grapheme snapping, cached segmentation, and output copies.
 #[cfg(feature = "python")]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]

@@ -1,13 +1,42 @@
 """The diagnostic replay must fail closed before reporting measurements."""
 
+import hashlib
+import json
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
 from benchmarks import profile_hot_paths as profiler
 
 
 class HotPathProfilerTests(unittest.TestCase):
+    def test_issue154_receipt_digests(self):
+        archive = Path(__file__).resolve().parents[1] / "benchmarks" / "profiles" / "issue154"
+        for directory in (archive, archive / "canonical", archive / "baseline_profile"):
+            hashes = json.loads((directory / "manifest.json").read_bytes())["sha256"]
+            for filename, expected in hashes.items():
+                with self.subTest(path=directory / filename):
+                    self.assertEqual(hashlib.sha256((directory / filename).read_bytes()).hexdigest(), expected)
+
+    def test_corrected_trigger_counts_match_once_normalized_fixtures(self):
+        from uniqtoken.pre_tokenizer import Normalizer, RegexPreTokenizer
+
+        receipt = (
+            Path(__file__).resolve().parents[1] / "benchmarks/profiles/issue154/trigger_stats_once_normalized.json"
+        )
+        counts = json.loads(receipt.read_bytes())["workloads"]
+        normalizer = Normalizer()
+        oracle = RegexPreTokenizer().regex
+        for name, raw_rows in profiler.workload_cases():
+            with self.subTest(workload=name):
+                normalized = [normalizer.normalize(row) for row in raw_rows]
+                self.assertEqual(
+                    counts[name]["tokens_emitted"], sum(1 for row in normalized for _ in oracle.finditer(row))
+                )
+                self.assertEqual(counts[name]["normalized_metaspace_count"], sum(row.count("▁") for row in normalized))
+        self.assertEqual(counts["short_single"]["tokens_emitted"], 10)
+
     def test_observed_range_includes_all_samples(self):
         self.assertEqual(profiler.observed_range([1.0, 3.0, 2.0]), [1.0, 3.0])
 
