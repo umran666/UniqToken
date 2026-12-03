@@ -1,0 +1,58 @@
+         235288 function calls (235224 primitive calls) in 0.076 seconds
+
+   Ordered by: cumulative time
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+      165    0.000    0.000    0.046    0.000 tokenizer.py:1204(decode)
+      165    0.000    0.000    0.045    0.000 unigram_trainer.py:630(decode)
+        5    0.000    0.000    0.044    0.009 tokenizer.py:1216(decode_batch)
+        5    0.000    0.000    0.044    0.009 tokenizer.py:1234(<listcomp>)
+      165    0.022    0.000    0.034    0.000 byte_codec.py:75(decode_tokens)
+        5    0.000    0.000    0.016    0.003 tokenizer.py:988(encode_batch)
+        5    0.000    0.000    0.016    0.003 tokenizer.py:263(_encode_tokens_native_batch)
+        5    0.000    0.000    0.013    0.003 tokenizer.py:1049(encode_to_ids_batch)
+        5    0.000    0.000    0.013    0.003 tokenizer.py:277(_encode_ids_native_batch)
+  261/197    0.003    0.000    0.012    0.000 {built-in method builtins.any}
+      330    0.000    0.000    0.012    0.000 tokenizer.py:188(_requires_python_security)
+      330    0.000    0.000    0.011    0.000 _native.py:6(native_text_supported)
+      165    0.007    0.000    0.011    0.000 unigram_trainer.py:641(<listcomp>)
+        5    0.011    0.002    0.011    0.002 {built-in method uniqtoken_core.uniqtoken_core.rust_encode_text_native_batch}
+    27978    0.007    0.000    0.009    0.000 _native.py:9(<genexpr>)
+        5    0.007    0.001    0.007    0.001 {built-in method uniqtoken_core.uniqtoken_core.rust_encode_text_native_ids_batch}
+      165    0.000    0.000    0.006    0.000 tokenizer.py:287(<genexpr>)
+      165    0.000    0.000    0.006    0.000 tokenizer.py:273(<genexpr>)
+    30421    0.005    0.000    0.005    0.000 {method 'replace' of 'str' objects}
+    46537    0.003    0.000    0.003    0.000 {method 'get' of 'dict' objects}
+    46287    0.003    0.000    0.003    0.000 {method 'append' of 'list' objects}
+    46332    0.003    0.000    0.003    0.000 {built-in method builtins.len}
+    27912    0.002    0.000    0.002    0.000 {built-in method builtins.ord}
+        5    0.000    0.000    0.001    0.000 tokenizer.py:756(encode)
+     4859    0.001    0.000    0.001    0.000 {method 'startswith' of 'str' objects}
+      185    0.000    0.000    0.001    0.000 tokenizer.py:1200(_indent_compression_enabled)
+        5    0.000    0.000    0.001    0.000 tokenizer.py:881(encode_to_ids)
+        5    0.000    0.000    0.000    0.000 {built-in method uniqtoken_core.uniqtoken_core.rust_encode_text_native}
+       20    0.000    0.000    0.000    0.000 tokenizer.py:230(_native_pipeline_kwargs)
+     1110    0.000    0.000    0.000    0.000 tokenizer.py:1202(<genexpr>)
+      165    0.000    0.000    0.000    0.000 {method 'join' of 'str' objects}
+        5    0.000    0.000    0.000    0.000 {built-in method uniqtoken_core.uniqtoken_core.rust_encode_text_native_ids}
+       40    0.000    0.000    0.000    0.000 tokenizer.py:175(_sync_model_caches)
+       20    0.000    0.000    0.000    0.000 tokenizer.py:198(_cross_word_tokens)
+       20    0.000    0.000    0.000    0.000 unigram_trainer.py:352(_get_rust_trie)
+       60    0.000    0.000    0.000    0.000 unigram_trainer.py:254(_ensure_validated)
+       20    0.000    0.000    0.000    0.000 unigram_trainer.py:332(_sync_cache)
+       20    0.000    0.000    0.000    0.000 tokenizer.py:217(_special_tokens_contain_pipe_marker)
+       20    0.000    0.000    0.000    0.000 byte_codec.py:7(validate_dropout_prob)
+      220    0.000    0.000    0.000    0.000 {built-in method builtins.isinstance}
+      165    0.000    0.000    0.000    0.000 pre_tokenizer.py:260(restore_escaped_metaspace)
+      140    0.000    0.000    0.000    0.000 {method 'endswith' of 'str' objects}
+       60    0.000    0.000    0.000    0.000 unigram_trainer.py:249(_state_version)
+      110    0.000    0.000    0.000    0.000 {method 'decode' of 'bytearray' objects}
+      330    0.000    0.000    0.000    0.000 {method 'isascii' of 'str' objects}
+      140    0.000    0.000    0.000    0.000 {method 'append' of 'bytearray' objects}
+       20    0.000    0.000    0.000    0.000 pre_tokenizer.py:590(_native_pretok_parity)
+       20    0.000    0.000    0.000    0.000 _native.py:17(native_function)
+       15    0.000    0.000    0.000    0.000 {built-in method builtins.hasattr}
+       20    0.000    0.000    0.000    0.000 {built-in method builtins.getattr}
+       40    0.000    0.000    0.000    0.000 {built-in method builtins.id}
+       30    0.000    0.000    0.000    0.000 {method 'clear' of 'bytearray' objects}
+        1    0.000    0.000    0.000    0.000 {method 'disable' of '_lsprof.Profiler' objects}

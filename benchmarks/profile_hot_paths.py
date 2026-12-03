@@ -307,7 +307,7 @@ def write_results(args, records, callstack, tok):
             "",
             "Diagnostic stage elapsed time (ms, summed across rows):",
             "",
-            "| Workload | Gate | Normalize | Regex | Grapheme + chunks | Cached segmentation | Output copy |",
+            "| Workload | Gate | Normalize | Scanner | Grapheme snapping | Cached segmentation | Output copy |",
             "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
         ]
     )
@@ -334,7 +334,7 @@ def write_results(args, records, callstack, tok):
             "",
             "All stage ranges and raw wall samples are in `results.json`.",
             "`python_callstack.txt` is a cProfile call-stack report; native Rust frames are opaque there.",
-            "The native diagnostic replays the exact normalization, regex, grapheme, cached segmentation, and token-copy calls.",
+            "The diagnostic times the scanner and grapheme snapping separately. Decoding borrows each snapped slice. The JSON retains the historical stage keys `pretokenization_regex` and `unicode_grapheme_and_chunk_copy`.",
             "Cached segmentation combines trie lookup, Viterbi/lattice work, and byte fallback. Merge application is inactive for the fused path.",
             "Python/Rust conversion and allocation cannot be subtracted reliably from parallel wall time; no separate percentage is claimed.",
             "",

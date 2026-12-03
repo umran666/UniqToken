@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "sha256": {
+    "trigger_stats.json": "ecf3ae04c1acf2f8501ece5432d2a0c7408ad0ab1897e6f98aa7d7b9c00344dd",
+    "trigger_stats_once_normalized.json": "300b027b63dd7420ae37227138898f0dc12872042c1edf942b6fa16a436227f3"
+  }
+}

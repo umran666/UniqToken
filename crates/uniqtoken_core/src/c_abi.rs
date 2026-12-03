@@ -1,7 +1,7 @@
 //! C-ABI exports for native GGUF vocabulary table loading and C++ integration (Issue #52).
 use crate::error::CoreError;
 use crate::normalizer::normalize_inner;
-use crate::pipeline::get_full_pretok_regex;
+use crate::pretokenizer::try_for_each_pretoken_span;
 use crate::trie::{insert_token, RustPrefixTrie};
 use crate::viterbi::decode_cached;
 use std::ffi::CStr;
@@ -321,6 +321,13 @@ pub unsafe extern "C" fn uniqtoken_create(vocab_json: *const c_char) -> *mut Uni
     Box::into_raw(Box::new(UniqTokenHandle { trie, unk_id }))
 }
 
+fn encode_normalized_chunks<E>(
+    normalized: &str,
+    mut on_chunk: impl FnMut(&str) -> Result<(), E>,
+) -> Result<(), E> {
+    try_for_each_pretoken_span(normalized, |s, e| on_chunk(&normalized[s..e]))
+}
+
 /// Encodes `text` (`text_len` bytes, need not be NUL-terminated) into token
 /// IDs, writing a freshly allocated array to `*out_ids` with its length in
 /// `*out_len`. Returns [`UNIQTOKEN_OK`] on success; the caller owns the array
@@ -358,16 +365,17 @@ pub unsafe extern "C" fn uniqtoken_encode(
         Ok(normalized) => normalized,
         Err(_) => return UNIQTOKEN_ERR_ENCODE,
     };
-    let pretokenizer = get_full_pretok_regex();
     let mut ids: Vec<u32> = Vec::new();
-    for chunk in pretokenizer.find_iter(&normalized).map(|m| m.as_str()) {
-        let spans = match decode_cached(chunk, &tokenizer.trie, true).map_err(CoreError) {
-            Ok(spans) => spans,
-            Err(_) => return UNIQTOKEN_ERR_ENCODE,
-        };
+    if encode_normalized_chunks(&normalized, |chunk| {
+        let spans = decode_cached(chunk, &tokenizer.trie, true).map_err(CoreError)?;
         for (_, token_id, ..) in spans.iter() {
             ids.push(token_id.unwrap_or(tokenizer.unk_id));
         }
+        Ok::<(), CoreError>(())
+    })
+    .is_err()
+    {
+        return UNIQTOKEN_ERR_ENCODE;
     }
     if ids.is_empty() {
         // Never hand out a dangling allocation: empty results are NULL + 0,
@@ -407,5 +415,22 @@ pub unsafe extern "C" fn uniqtoken_free_tokens(ids: *mut u32, len: usize) {
 pub unsafe extern "C" fn uniqtoken_destroy(handle: *mut UniqTokenHandle) {
     if !handle.is_null() {
         let _ = Box::from_raw(handle);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_normalized_chunks_short_circuits_on_error() {
+        let mut seen = Vec::new();
+        let err = encode_normalized_chunks("alpha\u{2581}beta\u{2581}gamma", |chunk| {
+            seen.push(chunk.to_string());
+            Err::<(), CoreError>(CoreError("synthetic C ABI decode error".to_string()))
+        })
+        .expect_err("must propagate error");
+        assert!(err.0.contains("synthetic C ABI decode error"));
+        assert_eq!(seen, vec!["alpha"]);
     }
 }

@@ -5,7 +5,7 @@ Linux CPU containers so disk-constrained local machines do not accumulate
 Cargo ``target/`` or wheel artifacts.
 
 Usage examples:
-    python -m modal run tools/modal_bench.py --mode canonical --output benchmarks/canonical/issue153
+    python -m modal run tools/modal_bench.py --mode canonical --output perf-gate/modal-rerun
     python -m modal run tools/modal_bench.py --mode pytest --extra "tests/test_canonical_benchmark.py -v"
     python -m modal run tools/modal_bench.py --mode cargo-test
 """
@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import shlex
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -359,10 +360,6 @@ if modal is not None:
         git_dirty: bool = False,
     ) -> Dict[str, Any]:
         """Execute ``mode`` inside the compiled Modal container and return output + receipts."""
-        remote_out = "/tmp/canonical_out"
-        cmd = build_remote_command(mode, remote_output=remote_out, extra_args=extra_args or [])
-        if cmd and cmd[0] == "python":
-            cmd[0] = f"{REMOTE_VENV}/bin/python"
         env = dict(os.environ)
         env["VIRTUAL_ENV"] = REMOTE_VENV
         env["PATH"] = f"{REMOTE_VENV}/bin:/root/.cargo/bin:/usr/local/bin:/usr/bin:/bin"
@@ -372,10 +369,14 @@ if modal is not None:
         env["RAYON_NUM_THREADS"] = "1"
         env["PYTHONHASHSEED"] = "0"
 
-        proc = subprocess.run(cmd, cwd=REMOTE_ROOT, env=env, capture_output=True, text=True)
-        files: Dict[str, bytes] = {}
-        if mode == "canonical" and proc.returncode == 0:
-            files = _collect_canonical_receipts(Path(remote_out))
+        with tempfile.TemporaryDirectory(prefix="uniqtoken-bench-") as remote_out:
+            cmd = build_remote_command(mode, remote_output=remote_out, extra_args=extra_args or [])
+            if cmd[0] == "python":
+                cmd[0] = f"{REMOTE_VENV}/bin/python"
+            proc = subprocess.run(cmd, cwd=REMOTE_ROOT, env=env, capture_output=True, text=True)
+            files = (
+                _collect_canonical_receipts(Path(remote_out)) if mode == "canonical" and proc.returncode == 0 else {}
+            )
 
         return {
             "returncode": proc.returncode,
@@ -387,10 +388,13 @@ if modal is not None:
     @app.local_entrypoint()
     def main(
         mode: str = "canonical",
-        output: str = "benchmarks/canonical/issue153",
+        output: str = "perf-gate/modal-rerun",
         extra: str = "",
     ) -> None:
         """Launch a remote Modal CPU build/test/benchmark job and save compact receipts locally."""
+        if mode == "canonical":
+            # Reserve a new local destination before dispatching a remote job.
+            Path(output).mkdir(parents=True, exist_ok=False)
         git_commit, git_dirty = _local_git_state()
         extra_args = shlex.split(extra) if extra else []
         result = run_remote_task.remote(

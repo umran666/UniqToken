@@ -1,0 +1,1426 @@
+{
+  "metadata": {
+    "schema_version": 2,
+    "issue": 95,
+    "parity_gate": "passed_before_measurements",
+    "git_commit": "863eedf9c521165bdf6210082790e759fd5efb2f",
+    "working_tree_dirty": true,
+    "build_mode": "release",
+    "python": "3.11.12 (main, May 21 2025, 23:34:13) [GCC 12.2.0]",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+    "maturin": "maturin 1.16.0",
+    "platform": "Linux-4.19.0-gvisor-x86_64-with-glibc2.36",
+    "processor": "",
+    "machine": "x86_64",
+    "logical_cpus": 18,
+    "rayon_threads": 1,
+    "warmup": 2,
+    "repetitions": 7,
+    "iterations_per_repetition": 10,
+    "batch_rows": 32,
+    "native_module": "uniqtoken_core.abi3.so",
+    "native_module_sha256": "287bf4f49a3a0a7a69c22f54d5e802c7f8f310c5f75239667a7fe18f0e3a7b88",
+    "fixture_sha256": "8e53ea8f00335a93abbe9fce7b2dc66dbfdc65edff1b69131cbf9f402c7f5b54",
+    "vocabulary_sha256": "25f74a9b8224e0e7bf3ff8f13ff8acba44b3b2225c639196359e4c7cddbd9890",
+    "timing_note": "Stage values are diagnostic replay elapsed nanoseconds summed across rows; end-to-end encode/decode values are public API wall nanoseconds. Bounds are observed minimum and maximum over repetitions, not confidence intervals.",
+    "unisolated": [
+      "trie_lookup_vs_viterbi_vs_byte_fallback",
+      "ffi_boundary_vs_python_dispatch",
+      "allocation_vs_copy",
+      "merge_application_inactive_for_fused_path"
+    ]
+  },
+  "records": [
+    {
+      "workload": "short_single",
+      "mode": "single",
+      "rows": 1,
+      "normalized_input_bytes": 60,
+      "tokens": 10,
+      "encode_wall_ns": {
+        "median": 8318.0,
+        "observed_min_max": [
+          8249.9,
+          11525.2
+        ],
+        "samples": [
+          8424.2,
+          8318.0,
+          8281.9,
+          8277.9,
+          8249.9,
+          8587.5,
+          11525.2
+        ]
+      },
+      "decode_wall_ns": {
+        "median": 5048.7,
+        "observed_min_max": [
+          4969.6,
+          5364.4
+        ],
+        "samples": [
+          5109.9,
+          5048.7,
+          5364.4,
+          4995.6,
+          5035.7,
+          5084.8,
+          4969.6
+        ]
+      },
+      "input_mb_per_s": 7.21327242125511,
+      "tokens_per_s": 1202212.070209185,
+      "stage_elapsed_ns": {
+        "security_gate": {
+          "median": 59.3,
+          "observed_min_max": [
+            56.0,
+            2644.9
+          ],
+          "samples": [
+            61.3,
+            59.3,
+            56.0,
+            2644.9,
+            58.0,
+            59.0,
+            60.2
+          ]
+        },
+        "normalization": {
+          "median": 425.8,
+          "observed_min_max": [
+            415.8,
+            771.6
+          ],
+          "samples": [
+            428.9,
+            425.8,
+            415.8,
+            428.9,
+            415.9,
+            771.6,
+            424.7
+          ]
+        },
+        "pretokenization_regex": {
+          "median": 205.4,
+          "observed_min_max": [
+            203.4,
+            209.5
+          ],
+          "samples": [
+            208.3,
+            204.4,
+            204.2,
+            209.5,
+            205.6,
+            203.4,
+            205.4
+          ]
+        },
+        "unicode_grapheme_and_chunk_copy": {
+          "median": 354.7,
+          "observed_min_max": [
+            328.8,
+            382.6
+          ],
+          "samples": [
+            356.7,
+            354.7,
+            328.8,
+            382.6,
+            347.4,
+            343.6,
+            375.7
+          ]
+        },
+        "cached_trie_viterbi_byte_fallback": {
+          "median": 813.2,
+          "observed_min_max": [
+            775.0,
+            1038.8
+          ],
+          "samples": [
+            834.7,
+            811.3,
+            775.0,
+            832.1,
+            785.5,
+            1038.8,
+            813.2
+          ]
+        },
+        "token_and_id_copy": {
+          "median": 584.5,
+          "observed_min_max": [
+            543.2,
+            595.6
+          ],
+          "samples": [
+            551.9,
+            558.6,
+            543.2,
+            592.5,
+            585.3,
+            584.5,
+            595.6
+          ]
+        }
+      }
+    },
+    {
+      "workload": "short_batch",
+      "mode": "batch",
+      "rows": 32,
+      "normalized_input_bytes": 2080,
+      "tokens": 416,
+      "encode_wall_ns": {
+        "median": 181983.0,
+        "observed_min_max": [
+          169074.0,
+          185169.0
+        ],
+        "samples": [
+          173050.8,
+          169074.0,
+          183364.6,
+          181983.0,
+          182833.6,
+          185169.0,
+          173732.0
+        ]
+      },
+      "decode_wall_ns": {
+        "median": 172014.7,
+        "observed_min_max": [
+          164391.0,
+          176574.4
+        ],
+        "samples": [
+          175317.1,
+          169078.0,
+          172014.7,
+          172657.9,
+          176574.4,
+          164391.0,
+          171771.2
+        ]
+      },
+      "input_mb_per_s": 11.429639032217295,
+      "tokens_per_s": 2285927.806443459,
+      "stage_elapsed_ns": {
+        "security_gate": {
+          "median": 3515.4,
+          "observed_min_max": [
+            3157.5,
+            5060.9
+          ],
+          "samples": [
+            3157.5,
+            3874.3,
+            5060.9,
+            3570.9,
+            3413.7,
+            3338.2,
+            3515.4
+          ]
+        },
+        "normalization": {
+          "median": 16457.8,
+          "observed_min_max": [
+            15800.1,
+            18699.3
+          ],
+          "samples": [
+            16457.8,
+            17092.6,
+            16274.4,
+            16174.2,
+            18699.3,
+            15800.1,
+            16924.9
+          ]
+        },
+        "pretokenization_regex": {
+          "median": 8207.2,
+          "observed_min_max": [
+            7470.4,
+            10168.5
+          ],
+          "samples": [
+            10168.5,
+            8440.5,
+            10003.6,
+            7470.4,
+            7794.0,
+            8138.9,
+            8207.2
+          ]
+        },
+        "unicode_grapheme_and_chunk_copy": {
+          "median": 18596.8,
+          "observed_min_max": [
+            16809.5,
+            23472.2
+          ],
+          "samples": [
+            17557.4,
+            20530.3,
+            21522.3,
+            16809.5,
+            23472.2,
+            18596.8,
+            18246.1
+          ]
+        },
+        "cached_trie_viterbi_byte_fallback": {
+          "median": 34693.9,
+          "observed_min_max": [
+            30849.9,
+            37735.5
+          ],
+          "samples": [
+            30849.9,
+            33241.7,
+            36148.1,
+            36863.4,
+            37735.5,
+            32112.9,
+            34693.9
+          ]
+        },
+        "token_and_id_copy": {
+          "median": 32891.4,
+          "observed_min_max": [
+            29484.5,
+            35589.9
+          ],
+          "samples": [
+            33458.5,
+            35589.9,
+            35118.9,
+            32330.3,
+            32891.4,
+            29484.5,
+            32308.4
+          ]
+        }
+      }
+    },
+    {
+      "workload": "medium_single",
+      "mode": "single",
+      "rows": 1,
+      "normalized_input_bytes": 1260,
+      "tokens": 157,
+      "encode_wall_ns": {
+        "median": 33131.9,
+        "observed_min_max": [
+          30850.5,
+          38926.1
+        ],
+        "samples": [
+          36153.7,
+          38926.1,
+          33131.9,
+          32347.3,
+          34302.1,
+          31283.3,
+          30850.5
+        ]
+      },
+      "decode_wall_ns": {
+        "median": 33475.5,
+        "observed_min_max": [
+          32179.0,
+          37402.1
+        ],
+        "samples": [
+          35581.6,
+          37402.1,
+          33475.5,
+          33181.0,
+          33789.2,
+          32423.5,
+          32179.0
+        ]
+      },
+      "input_mb_per_s": 38.029814167011246,
+      "tokens_per_s": 4738635.574778385,
+      "stage_elapsed_ns": {
+        "security_gate": {
+          "median": 249.4,
+          "observed_min_max": [
+            246.6,
+            300.8
+          ],
+          "samples": [
+            246.6,
+            249.4,
+            247.4,
+            250.7,
+            300.8,
+            247.7,
+            253.6
+          ]
+        },
+        "normalization": {
+          "median": 4615.0,
+          "observed_min_max": [
+            4560.8,
+            6136.9
+          ],
+          "samples": [
+            6136.9,
+            4615.0,
+            4560.8,
+            4613.6,
+            4855.4,
+            4863.3,
+            4575.9
+          ]
+        },
+        "pretokenization_regex": {
+          "median": 2472.8,
+          "observed_min_max": [
+            2397.6,
+            4198.0
+          ],
+          "samples": [
+            2715.3,
+            2423.9,
+            4198.0,
+            2472.6,
+            2397.6,
+            2716.4,
+            2472.8
+          ]
+        },
+        "unicode_grapheme_and_chunk_copy": {
+          "median": 5558.9,
+          "observed_min_max": [
+            5310.2,
+            5919.3
+          ],
+          "samples": [
+            5919.3,
+            5908.2,
+            5831.5,
+            5356.2,
+            5347.3,
+            5310.2,
+            5558.9
+          ]
+        },
+        "cached_trie_viterbi_byte_fallback": {
+          "median": 12083.7,
+          "observed_min_max": [
+            11510.7,
+            14383.4
+          ],
+          "samples": [
+            12083.7,
+            12148.9,
+            11945.0,
+            11510.7,
+            12416.1,
+            14383.4,
+            11704.6
+          ]
+        },
+        "token_and_id_copy": {
+          "median": 7458.8,
+          "observed_min_max": [
+            7136.1,
+            8062.7
+          ],
+          "samples": [
+            8016.2,
+            8062.7,
+            7203.9,
+            7136.1,
+            7458.8,
+            7277.0,
+            7758.6
+          ]
+        }
+      }
+    },
+    {
+      "workload": "medium_batch",
+      "mode": "batch",
+      "rows": 32,
+      "normalized_input_bytes": 40480,
+      "tokens": 5120,
+      "encode_wall_ns": {
+        "median": 951343.5,
+        "observed_min_max": [
+          949385.7,
+          1066554.7
+        ],
+        "samples": [
+          1019070.6,
+          950967.8,
+          953169.0,
+          949755.5,
+          949385.7,
+          951343.5,
+          1066554.7
+        ]
+      },
+      "decode_wall_ns": {
+        "median": 1119944.6,
+        "observed_min_max": [
+          1104336.6,
+          1231563.4
+        ],
+        "samples": [
+          1231563.4,
+          1156130.4,
+          1110064.6,
+          1104336.6,
+          1130063.1,
+          1119944.6,
+          1112609.5
+        ]
+      },
+      "input_mb_per_s": 42.55035116127876,
+      "tokens_per_s": 5381862.597473993,
+      "stage_elapsed_ns": {
+        "security_gate": {
+          "median": 10878.0,
+          "observed_min_max": [
+            9487.2,
+            12752.6
+          ],
+          "samples": [
+            10111.8,
+            9704.6,
+            9487.2,
+            11451.6,
+            12752.6,
+            12653.7,
+            10878.0
+          ]
+        },
+        "normalization": {
+          "median": 253305.7,
+          "observed_min_max": [
+            240988.8,
+            308567.5
+          ],
+          "samples": [
+            253305.7,
+            242395.3,
+            240988.8,
+            268785.9,
+            308567.5,
+            247788.6,
+            260788.7
+          ]
+        },
+        "pretokenization_regex": {
+          "median": 91693.6,
+          "observed_min_max": [
+            88674.5,
+            103273.7
+          ],
+          "samples": [
+            91693.6,
+            89997.0,
+            89448.0,
+            97841.1,
+            103273.7,
+            88674.5,
+            101795.6
+          ]
+        },
+        "unicode_grapheme_and_chunk_copy": {
+          "median": 198063.7,
+          "observed_min_max": [
+            184840.5,
+            238530.3
+          ],
+          "samples": [
+            198063.7,
+            184840.5,
+            190567.8,
+            208481.4,
+            238530.3,
+            186932.7,
+            204633.4
+          ]
+        },
+        "cached_trie_viterbi_byte_fallback": {
+          "median": 460094.2,
+          "observed_min_max": [
+            444083.2,
+            491377.6
+          ],
+          "samples": [
+            460094.2,
+            448809.5,
+            459385.3,
+            462320.3,
+            491377.6,
+            444083.2,
+            461394.4
+          ]
+        },
+        "token_and_id_copy": {
+          "median": 283781.8,
+          "observed_min_max": [
+            274107.2,
+            311305.2
+          ],
+          "samples": [
+            283781.8,
+            274107.2,
+            275857.8,
+            287061.4,
+            311305.2,
+            285928.0,
+            281802.0
+          ]
+        }
+      }
+    },
+    {
+      "workload": "long_single",
+      "mode": "single",
+      "rows": 1,
+      "normalized_input_bytes": 5940,
+      "tokens": 661,
+      "encode_wall_ns": {
+        "median": 145811.2,
+        "observed_min_max": [
+          141935.7,
+          152891.9
+        ],
+        "samples": [
+          145811.2,
+          147387.3,
+          152891.9,
+          143078.9,
+          146267.0,
+          141935.7,
+          144376.4
+        ]
+      },
+      "decode_wall_ns": {
+        "median": 159207.0,
+        "observed_min_max": [
+          151343.9,
+          169293.4
+        ],
+        "samples": [
+          151343.9,
+          169293.4,
+          161907.1,
+          158788.2,
+          159207.0,
+          168212.4,
+          155083.1
+        ]
+      },
+      "input_mb_per_s": 40.73761137690383,
+      "tokens_per_s": 4533259.447833911,
+      "stage_elapsed_ns": {
+        "security_gate": {
+          "median": 701.3,
+          "observed_min_max": [
+            682.3,
+            979.1
+          ],
+          "samples": [
+            701.3,
+            697.2,
+            979.1,
+            730.4,
+            692.3,
+            708.4,
+            682.3
+          ]
+        },
+        "normalization": {
+          "median": 21898.4,
+          "observed_min_max": [
+            20796.1,
+            25027.0
+          ],
+          "samples": [
+            22865.3,
+            21898.4,
+            25027.0,
+            23472.3,
+            21627.3,
+            21435.3,
+            20796.1
+          ]
+        },
+        "pretokenization_regex": {
+          "median": 12422.1,
+          "observed_min_max": [
+            11315.4,
+            14219.5
+          ],
+          "samples": [
+            12267.4,
+            14219.5,
+            13449.1,
+            13203.5,
+            11315.4,
+            12422.1,
+            11741.5
+          ]
+        },
+        "unicode_grapheme_and_chunk_copy": {
+          "median": 24223.9,
+          "observed_min_max": [
+            21902.2,
+            28642.1
+          ],
+          "samples": [
+            23330.9,
+            24223.9,
+            28642.1,
+            24515.3,
+            22832.9,
+            28336.8,
+            21902.2
+          ]
+        },
+        "cached_trie_viterbi_byte_fallback": {
+          "median": 53338.9,
+          "observed_min_max": [
+            49711.2,
+            56129.5
+          ],
+          "samples": [
+            56129.5,
+            49711.2,
+            55063.6,
+            55536.1,
+            50298.0,
+            53338.9,
+            52188.6
+          ]
+        },
+        "token_and_id_copy": {
+          "median": 30346.6,
+          "observed_min_max": [
+            28074.2,
+            33852.5
+          ],
+          "samples": [
+            30731.9,
+            33852.5,
+            30346.6,
+            29774.7,
+            31871.0,
+            28485.8,
+            28074.2
+          ]
+        }
+      }
+    },
+    {
+      "workload": "long_batch",
+      "mode": "batch",
+      "rows": 32,
+      "normalized_input_bytes": 190240,
+      "tokens": 21248,
+      "encode_wall_ns": {
+        "median": 4076646.1,
+        "observed_min_max": [
+          3962474.0,
+          4453753.3
+        ],
+        "samples": [
+          4005806.5,
+          4159576.1,
+          3962474.0,
+          4453753.3,
+          3970301.1,
+          4130551.0,
+          4076646.1
+        ]
+      },
+      "decode_wall_ns": {
+        "median": 5065142.3,
+        "observed_min_max": [
+          4957349.5,
+          5234938.7
+        ],
+        "samples": [
+          5076235.7,
+          5065142.3,
+          4959696.9,
+          5057240.1,
+          5234938.7,
+          5121094.2,
+          4957349.5
+        ]
+      },
+      "input_mb_per_s": 46.665811879034585,
+      "tokens_per_s": 5212127.685059539,
+      "stage_elapsed_ns": {
+        "security_gate": {
+          "median": 24355.4,
+          "observed_min_max": [
+            23240.0,
+            25406.9
+          ],
+          "samples": [
+            25406.9,
+            24355.4,
+            24606.0,
+            24497.8,
+            23240.0,
+            24025.8,
+            23382.8
+          ]
+        },
+        "normalization": {
+          "median": 816200.8,
+          "observed_min_max": [
+            783407.6,
+            868524.1
+          ],
+          "samples": [
+            861427.9,
+            868524.1,
+            848433.5,
+            816200.8,
+            783407.6,
+            794621.7,
+            801651.4
+          ]
+        },
+        "pretokenization_regex": {
+          "median": 370563.5,
+          "observed_min_max": [
+            367217.7,
+            404788.7
+          ],
+          "samples": [
+            404788.7,
+            395411.2,
+            396178.1,
+            370507.5,
+            367217.7,
+            369532.0,
+            370563.5
+          ]
+        },
+        "unicode_grapheme_and_chunk_copy": {
+          "median": 700663.3,
+          "observed_min_max": [
+            665436.6,
+            733556.2
+          ],
+          "samples": [
+            733556.2,
+            725484.5,
+            727585.8,
+            700663.3,
+            665436.6,
+            677961.7,
+            681779.1
+          ]
+        },
+        "cached_trie_viterbi_byte_fallback": {
+          "median": 1677399.0,
+          "observed_min_max": [
+            1644470.5,
+            1820662.4
+          ],
+          "samples": [
+            1820662.4,
+            1677399.0,
+            1748658.3,
+            1690186.1,
+            1650502.7,
+            1651157.4,
+            1644470.5
+          ]
+        },
+        "token_and_id_copy": {
+          "median": 940520.0,
+          "observed_min_max": [
+            914416.4,
+            994519.7
+          ],
+          "samples": [
+            991509.9,
+            950982.7,
+            994519.7,
+            939133.2,
+            919513.5,
+            940520.0,
+            914416.4
+          ]
+        }
+      }
+    },
+    {
+      "workload": "multilingual_single",
+      "mode": "single",
+      "rows": 1,
+      "normalized_input_bytes": 948,
+      "tokens": 121,
+      "encode_wall_ns": {
+        "median": 102921.5,
+        "observed_min_max": [
+          100156.2,
+          105504.4
+        ],
+        "samples": [
+          100156.2,
+          102921.5,
+          104573.6,
+          104449.4,
+          105504.4,
+          100486.7,
+          101538.8
+        ]
+      },
+      "decode_wall_ns": {
+        "median": 24728.7,
+        "observed_min_max": [
+          24192.7,
+          26221.6
+        ],
+        "samples": [
+          25636.4,
+          25079.3,
+          24192.7,
+          26221.6,
+          24334.9,
+          24728.7,
+          24257.8
+        ]
+      },
+      "input_mb_per_s": 9.210903455546216,
+      "tokens_per_s": 1175653.2891572705,
+      "stage_elapsed_ns": {
+        "security_gate": {
+          "median": 9034.3,
+          "observed_min_max": [
+            8932.4,
+            11301.7
+          ],
+          "samples": [
+            9034.3,
+            8932.4,
+            8963.5,
+            11301.7,
+            9291.9,
+            9002.4,
+            10949.1
+          ]
+        },
+        "normalization": {
+          "median": 12259.0,
+          "observed_min_max": [
+            11646.4,
+            13531.3
+          ],
+          "samples": [
+            12259.0,
+            11888.7,
+            11669.4,
+            12343.8,
+            11646.4,
+            12335.9,
+            13531.3
+          ]
+        },
+        "pretokenization_regex": {
+          "median": 2970.6,
+          "observed_min_max": [
+            2920.5,
+            3550.8
+          ],
+          "samples": [
+            2990.8,
+            2970.6,
+            2920.5,
+            2990.8,
+            2950.7,
+            2965.8,
+            3550.8
+          ]
+        },
+        "unicode_grapheme_and_chunk_copy": {
+          "median": 27799.6,
+          "observed_min_max": [
+            24985.3,
+            29412.6
+          ],
+          "samples": [
+            29412.6,
+            27808.8,
+            24985.3,
+            26809.8,
+            27799.6,
+            25918.8,
+            28258.2
+          ]
+        },
+        "cached_trie_viterbi_byte_fallback": {
+          "median": 8845.0,
+          "observed_min_max": [
+            8603.6,
+            9474.6
+          ],
+          "samples": [
+            8845.0,
+            9474.6,
+            8603.6,
+            8832.8,
+            8639.8,
+            8915.9,
+            9248.1
+          ]
+        },
+        "token_and_id_copy": {
+          "median": 5759.9,
+          "observed_min_max": [
+            5339.7,
+            7148.5
+          ],
+          "samples": [
+            5923.3,
+            5776.3,
+            5339.7,
+            5468.9,
+            5759.9,
+            5674.2,
+            7148.5
+          ]
+        }
+      }
+    },
+    {
+      "workload": "multilingual_batch",
+      "mode": "batch",
+      "rows": 32,
+      "normalized_input_bytes": 30496,
+      "tokens": 3968,
+      "encode_wall_ns": {
+        "median": 3318045.3,
+        "observed_min_max": [
+          3153551.1,
+          3467714.0
+        ],
+        "samples": [
+          3188092.8,
+          3351419.7,
+          3318045.3,
+          3184442.7,
+          3153551.1,
+          3467714.0,
+          3340641.0
+        ]
+      },
+      "decode_wall_ns": {
+        "median": 840366.5,
+        "observed_min_max": [
+          837239.6,
+          846125.6
+        ],
+        "samples": [
+          842790.2,
+          842616.9,
+          837239.6,
+          838467.9,
+          846125.6,
+          840366.5,
+          840252.2
+        ]
+      },
+      "input_mb_per_s": 9.190953480954585,
+      "tokens_per_s": 1195884.8180885296,
+      "stage_elapsed_ns": {
+        "security_gate": {
+          "median": 383831.9,
+          "observed_min_max": [
+            359343.9,
+            423842.6
+          ],
+          "samples": [
+            359343.9,
+            362810.1,
+            386205.5,
+            396096.7,
+            374185.7,
+            383831.9,
+            423842.6
+          ]
+        },
+        "normalization": {
+          "median": 421226.1,
+          "observed_min_max": [
+            401438.9,
+            470424.4
+          ],
+          "samples": [
+            403598.1,
+            401438.9,
+            417282.8,
+            445367.2,
+            421226.1,
+            431916.5,
+            470424.4
+          ]
+        },
+        "pretokenization_regex": {
+          "median": 109827.9,
+          "observed_min_max": [
+            103401.7,
+            116536.1
+          ],
+          "samples": [
+            109827.9,
+            103401.7,
+            105375.5,
+            115145.4,
+            116536.1,
+            110686.5,
+            109458.0
+          ]
+        },
+        "unicode_grapheme_and_chunk_copy": {
+          "median": 889231.2,
+          "observed_min_max": [
+            860365.1,
+            938356.0
+          ],
+          "samples": [
+            860365.1,
+            861831.8,
+            880517.7,
+            889231.2,
+            924957.3,
+            938356.0,
+            934118.4
+          ]
+        },
+        "cached_trie_viterbi_byte_fallback": {
+          "median": 327166.5,
+          "observed_min_max": [
+            312983.9,
+            352547.9
+          ],
+          "samples": [
+            322147.5,
+            315808.4,
+            312983.9,
+            335211.1,
+            327166.5,
+            352547.9,
+            338301.1
+          ]
+        },
+        "token_and_id_copy": {
+          "median": 203008.8,
+          "observed_min_max": [
+            198141.3,
+            221276.6
+          ],
+          "samples": [
+            198637.3,
+            198141.3,
+            198359.5,
+            210442.1,
+            203008.8,
+            208418.4,
+            221276.6
+          ]
+        }
+      }
+    },
+    {
+      "workload": "source_code_single",
+      "mode": "single",
+      "rows": 1,
+      "normalized_input_bytes": 1310,
+      "tokens": 440,
+      "encode_wall_ns": {
+        "median": 60156.0,
+        "observed_min_max": [
+          54728.6,
+          62238.1
+        ],
+        "samples": [
+          60156.0,
+          61132.8,
+          59296.4,
+          61265.2,
+          56269.5,
+          54728.6,
+          62238.1
+        ]
+      },
+      "decode_wall_ns": {
+        "median": 78499.4,
+        "observed_min_max": [
+          75507.6,
+          80795.8
+        ],
+        "samples": [
+          78859.1,
+          77884.2,
+          80795.8,
+          77149.8,
+          78664.7,
+          78499.4,
+          75507.6
+        ]
+      },
+      "input_mb_per_s": 21.77671387725248,
+      "tokens_per_s": 7314316.11144358,
+      "stage_elapsed_ns": {
+        "security_gate": {
+          "median": 251.7,
+          "observed_min_max": [
+            248.2,
+            856.6
+          ],
+          "samples": [
+            856.6,
+            251.7,
+            249.4,
+            251.4,
+            262.4,
+            248.2,
+            252.6
+          ]
+        },
+        "normalization": {
+          "median": 5816.3,
+          "observed_min_max": [
+            5757.3,
+            6774.9
+          ],
+          "samples": [
+            5795.2,
+            5878.4,
+            5800.0,
+            6774.9,
+            5757.3,
+            5816.3,
+            6244.2
+          ]
+        },
+        "pretokenization_regex": {
+          "median": 4650.0,
+          "observed_min_max": [
+            4456.7,
+            5760.9
+          ],
+          "samples": [
+            4895.6,
+            4456.7,
+            4650.0,
+            4540.7,
+            5760.9,
+            4935.4,
+            4462.4
+          ]
+        },
+        "unicode_grapheme_and_chunk_copy": {
+          "median": 14055.1,
+          "observed_min_max": [
+            13546.0,
+            17183.1
+          ],
+          "samples": [
+            14278.5,
+            14010.0,
+            13546.0,
+            14055.1,
+            17183.1,
+            13991.1,
+            15273.6
+          ]
+        },
+        "cached_trie_viterbi_byte_fallback": {
+          "median": 36143.9,
+          "observed_min_max": [
+            35583.5,
+            38624.5
+          ],
+          "samples": [
+            36143.9,
+            37400.4,
+            38624.5,
+            35583.5,
+            37300.9,
+            35968.8,
+            36044.1
+          ]
+        },
+        "token_and_id_copy": {
+          "median": 21445.4,
+          "observed_min_max": [
+            20048.4,
+            24359.0
+          ],
+          "samples": [
+            21445.4,
+            23297.0,
+            20048.4,
+            24359.0,
+            20595.4,
+            20690.2,
+            21695.1
+          ]
+        }
+      }
+    },
+    {
+      "workload": "source_code_batch",
+      "mode": "batch",
+      "rows": 32,
+      "normalized_input_bytes": 42080,
+      "tokens": 14176,
+      "encode_wall_ns": {
+        "median": 1565393.6,
+        "observed_min_max": [
+          1559263.8,
+          1659297.7
+        ],
+        "samples": [
+          1565258.4,
+          1602028.3,
+          1659297.7,
+          1565393.6,
+          1563365.7,
+          1559263.8,
+          1589247.6
+        ]
+      },
+      "decode_wall_ns": {
+        "median": 2280889.3,
+        "observed_min_max": [
+          2263964.7,
+          2308878.2
+        ],
+        "samples": [
+          2308878.2,
+          2274809.6,
+          2263964.7,
+          2303610.1,
+          2286509.2,
+          2280434.4,
+          2280889.3
+        ]
+      },
+      "input_mb_per_s": 26.881418194120634,
+      "tokens_per_s": 9055869.399236076,
+      "stage_elapsed_ns": {
+        "security_gate": {
+          "median": 8893.2,
+          "observed_min_max": [
+            8265.8,
+            10121.3
+          ],
+          "samples": [
+            8593.5,
+            10121.3,
+            9507.2,
+            8265.8,
+            8893.2,
+            8298.4,
+            9337.4
+          ]
+        },
+        "normalization": {
+          "median": 340238.5,
+          "observed_min_max": [
+            326622.5,
+            362864.7
+          ],
+          "samples": [
+            326622.5,
+            340238.5,
+            344113.0,
+            329903.4,
+            338415.4,
+            342999.5,
+            362864.7
+          ]
+        },
+        "pretokenization_regex": {
+          "median": 140273.1,
+          "observed_min_max": [
+            135178.4,
+            145792.7
+          ],
+          "samples": [
+            135737.4,
+            141754.2,
+            140273.1,
+            135178.4,
+            138977.3,
+            141299.4,
+            145792.7
+          ]
+        },
+        "unicode_grapheme_and_chunk_copy": {
+          "median": 418280.2,
+          "observed_min_max": [
+            395327.9,
+            468191.2
+          ],
+          "samples": [
+            401825.3,
+            421584.8,
+            418280.2,
+            396404.2,
+            395327.9,
+            418565.1,
+            468191.2
+          ]
+        },
+        "cached_trie_viterbi_byte_fallback": {
+          "median": 1073610.3,
+          "observed_min_max": [
+            1041629.1,
+            1111538.1
+          ],
+          "samples": [
+            1067439.1,
+            1109580.2,
+            1111538.1,
+            1041629.1,
+            1050105.0,
+            1073610.3,
+            1088052.1
+          ]
+        },
+        "token_and_id_copy": {
+          "median": 640453.3,
+          "observed_min_max": [
+            628000.6,
+            674749.6
+          ],
+          "samples": [
+            637107.8,
+            674749.6,
+            653646.6,
+            628000.6,
+            633580.9,
+            640453.3,
+            668292.9
+          ]
+        }
+      }
+    }
+  ]
+}

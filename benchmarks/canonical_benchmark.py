@@ -4,7 +4,7 @@ Consolidates proven measurement methodology from #95 through #104 into a unified
 reproducible end-to-end benchmark suite.
 
 Primary metric:
-- Normalized input decimal MB/s (decimal MB = 10^6 bytes).
+- Raw input UTF-8 MB/s (decimal MB = 10^6 bytes).
 
 Secondary metrics:
 - Tokens/s (explicitly marked as segmentation-dependent).
@@ -16,7 +16,7 @@ Secondary metrics:
 Integrity constraints:
 - Fixed fixtures from #95 (short, medium, long, multilingual, source code).
 - Fixed batch sizes from #99 (1, 8, 32, 128).
-- Fixed 1-worker thread execution policy.
+- One benchmark subprocess per cell. Tokenizer libraries control their internal threads.
 - Exact parity gate passed before measurements.
 - Explicit tokenizer/artifact identity for cross-tokenizer comparisons.
 - Fail-loud baseline availability check (no silent substitutions).
@@ -506,7 +506,7 @@ def run_worker_cell(
     """Worker measuring encode/decode performance for texts passed via stdin."""
     texts: List[str] = json.loads(sys.stdin.read())
     batch_size = len(texts)
-    normalized_bytes = sum(len(t.encode("utf-8")) for t in texts)
+    raw_input_bytes = sum(len(t.encode("utf-8")) for t in texts)
 
     # 1. Load tokenizer
     if tokenizer_name == "uniqtoken":
@@ -631,17 +631,18 @@ def run_worker_cell(
     p50_dec = sorted_dec[len(sorted_dec) // 2]
     p95_dec = sorted_dec[math.ceil(0.95 * len(sorted_dec)) - 1]
 
-    throughput_mb_s = (normalized_bytes / (p50_enc * 1e-3)) / 1_000_000
+    throughput_mb_s = (raw_input_bytes / (p50_enc * 1e-3)) / 1_000_000
     tokens_s = token_count / (p50_enc * 1e-3)
 
     # Min/max throughput noise bounds
-    min_mb_s = (normalized_bytes / (max(encode_sample_latencies_ms) * 1e-3)) / 1_000_000
-    max_mb_s = (normalized_bytes / (min(encode_sample_latencies_ms) * 1e-3)) / 1_000_000
+    min_mb_s = (raw_input_bytes / (max(encode_sample_latencies_ms) * 1e-3)) / 1_000_000
+    max_mb_s = (raw_input_bytes / (min(encode_sample_latencies_ms) * 1e-3)) / 1_000_000
 
     output = {
         "tokenizer": tokenizer_name,
         "batch_size": batch_size,
-        "normalized_input_bytes": normalized_bytes,
+        "raw_input_bytes": raw_input_bytes,
+        "normalized_input_bytes": raw_input_bytes,  # Legacy schema 1.0 alias.
         "tokens": token_count,
         "throughput_mb_s": round(throughput_mb_s, 3),
         "throughput_ci_95_mb_s": [round(min_mb_s, 3), round(max_mb_s, 3)],
@@ -686,6 +687,8 @@ def execute_canonical_benchmark(
     allow_python_fallback: bool = False,
     benchmark_issue: int = 153,
 ) -> Tuple[Dict[str, Any], str]:
+    if output_dir.exists() and (not output_dir.is_dir() or any(output_dir.iterdir())):
+        raise FileExistsError(f"Benchmark output already exists at {output_dir}; choose a fresh directory")
     # 1. Check baselines and native-core guard first (fail-fast)
     baselines = check_baseline_availability()
     for name, b_info in baselines.items():
@@ -697,8 +700,9 @@ def execute_canonical_benchmark(
             f"({baselines['uniqtoken'].get('engine')}). Pass --allow-python-fallback to override."
         )
 
-    output_dir.mkdir(parents=True, exist_ok=True)
     artifacts_dir = output_dir / "artifacts"
+    # Claim the run atomically even when two callers select the same empty output directory.
+    artifacts_dir.mkdir(parents=True, exist_ok=False)
     artifact_paths = train_canonical_artifacts(artifacts_dir)
 
     # Re-verify native eligibility on the actual benchmarked model (not just the pre-flight extension probe).
@@ -745,7 +749,8 @@ def execute_canonical_benchmark(
             "cpu_util_pct",
         ],
         "interpretation_rules": {
-            "throughput": "Primary cross-tokenizer metric is normalized UTF-8 input MB/s. Evaluates byte processing rate independent of token piece fragmentation.",
+            "throughput": "Raw input UTF-8 bytes per second in decimal MB/s. normalized_input_bytes is the legacy name for raw_input_bytes.",
+            "throughput_bounds": "throughput_ci_95_mb_s contains the observed minimum and maximum throughput over repetitions.",
             "tokens_per_second": "Secondary metric. Segmentation-dependent: models with smaller vocabularies or higher fragmentation produce more tokens per character, artificially inflating tokens/s without processing text faster.",
             "batch_scaling": "Batch throughput amortizes per-call invocation and Python dispatch overhead across rows.",
             "tiktoken_api_shape": "tiktoken encodes directly to int token IDs (with ThreadPoolExecutor(num_threads=1) per batch call), whereas uniqtoken, sentencepiece, and tokenizers materialize token strings in the encode cell before decode reconstruction.",
@@ -866,7 +871,7 @@ def generate_canonical_report(results: Dict[str, Any]) -> str:
         f"- **Total RAM**: {meta['total_ram_gb']} GB",
         f"- **Python Version**: `{meta['python_version'].splitlines()[0]}`",
         f"- **Git Commit**: `{meta['git_commit']}` (dirty: `{meta['git_dirty']}`)",
-        f"- **Worker Count**: {meta['worker_count']} (strictly single-worker controlled execution)",
+        f"- **Harness worker count**: {meta['worker_count']}. Each cell runs in its own subprocess. Libraries can use additional threads.",
         f"- **Primary Metric**: `{meta['primary_metric']}`",
         f"- **Warmup / Repetitions / Iterations**: {meta['warmup']} warmup, {meta['repetitions']} reps, {meta['iterations_per_repetition']} iterations/rep",
         "",
@@ -889,20 +894,20 @@ def generate_canonical_report(results: Dict[str, Any]) -> str:
     lines.extend(
         [
             "",
-            "## 3. Workload Comparison Table (Normalized MB/s Primary)",
+            "## 3. Workload Comparison Table (Raw UTF-8 MB/s)",
             "",
-            "Primary column order prioritizes normalized input MB/s. Tokens/s is marked as segmentation-dependent.",
+            "Input throughput uses raw UTF-8 bytes. Tokens/s depends on segmentation.",
             "",
-            "| Workload | Batch Size | Tokenizer | **Input MB/s [95% Range]** | Tokens/s (seg-dep) | p50 Lat (ms) | p95 Lat (ms) | Dec p50 (ms) | Peak RSS (MB) | CPU % |",
+            "| Workload | Batch Size | Tokenizer | **Input MB/s [observed min/max]** | Tokens/s (seg-dep) | p50 Lat (ms) | p95 Lat (ms) | Dec p50 (ms) | Peak RSS (MB) | CPU % |",
             "| :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
         ]
     )
 
     for r in records:
-        ci_str = f"[{r['throughput_ci_95_mb_s'][0]:.2f}, {r['throughput_ci_95_mb_s'][1]:.2f}]"
+        bounds = f"[{r['throughput_ci_95_mb_s'][0]:.2f}, {r['throughput_ci_95_mb_s'][1]:.2f}]"
         lines.append(
             f"| `{r['fixture']}` | {r['batch_size']} | **{r['tokenizer']}** | "
-            f"**{r['throughput_mb_s']:.3f}** {ci_str} | {r['tokens_per_s']:,.0f}* | "
+            f"**{r['throughput_mb_s']:.3f}** {bounds} | {r['tokens_per_s']:,.0f}* | "
             f"{r['encode_p50_ms']:.3f} | {r['encode_p95_ms']:.3f} | {r['decode_p50_ms']:.3f} | "
             f"{r['peak_rss_mb']:.1f} | {r['cpu_util_pct']}% |"
         )
@@ -929,8 +934,8 @@ def generate_canonical_report(results: Dict[str, Any]) -> str:
             "",
             "## 5. Interpretation Rules & Metric Definitions",
             "",
-            "1. **Normalized Input MB/s (Primary Metric)**:",
-            "   Calculated as `normalized_input_bytes / (encode_time_seconds * 1_000_000)` using decimal megabytes. Measures raw text processing throughput and is the only valid cross-tokenizer comparison metric.",
+            "1. **Raw UTF-8 input MB/s (primary metric)**",
+            "   Divide the original input byte count by the median encode time in seconds and by 1,000,000. The bracketed bounds are the observed minimum and maximum throughput.",
             "",
             "2. **Tokens per Second (Secondary & Segmentation-Dependent)**:",
             "   Tokens/s varies widely across tokenizers trained with different vocabulary algorithms or piece budgets. A tokenizer that splits a word into 5 characters emits 5x more tokens/s than a tokenizer emitting 1 whole-word token, despite accomplishing identical tokenization work.",
@@ -946,7 +951,7 @@ def generate_canonical_report(results: Dict[str, Any]) -> str:
             "",
             "## 6. Acceptance Criteria Status",
             "",
-            f"- [x] **One documented CLI command**: `python -m benchmarks.canonical_benchmark --output benchmarks/canonical/issue{issue_num}`.",
+            f"- [x] **Reproduce in a fresh directory**: `python -m benchmarks.canonical_benchmark --benchmark-issue {issue_num} --output perf-gate/issue{issue_num}-rerun`.",
             "- [x] **Machine-readable, versioned JSON output**: Emitted to `results.json` (`schema_version: 1.0`).",
             "- [x] **Human-readable comparison table**: Provided in section 2 and section 3.",
             "- [x] **Benchmark input/configuration/result artifact hashes**: Cryptographically verified in metadata and `manifest.json`.",
@@ -968,7 +973,7 @@ def generate_canonical_report(results: Dict[str, Any]) -> str:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=Path("benchmarks/canonical/issue153"))
+    parser.add_argument("--output", type=Path, default=Path("perf-gate/canonical-rerun"))
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--repetitions", type=int, default=7)
     parser.add_argument("--iterations", type=int, default=5)

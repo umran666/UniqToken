@@ -16,12 +16,14 @@ use pyo3::pybacked::PyBackedStr;
 use pyo3::types::{PyBytes, PyList, PySequence, PyString, PyTuple};
 #[cfg(feature = "python")]
 use rayon::prelude::*;
+#[cfg(feature = "python")]
 use regex::Regex;
 #[cfg(feature = "python")]
 use std::collections::HashSet;
 #[cfg(feature = "python")]
-use std::time::Instant;
 use std::sync::OnceLock;
+#[cfg(feature = "python")]
+use std::time::Instant;
 #[cfg(feature = "python")]
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -80,7 +82,6 @@ pub fn extract_borrowed_strings<'py>(obj: &Bound<'py, PyAny>) -> CoreResult<Vec<
 
 #[cfg(feature = "python")]
 static PRETOK_REGEX: OnceLock<Regex> = OnceLock::new();
-static PRETOK_FULL_REGEX: OnceLock<Regex> = OnceLock::new();
 
 #[cfg(feature = "python")]
 fn get_pretok_regex() -> &'static Regex {
@@ -92,50 +93,10 @@ fn get_pretok_regex() -> &'static Regex {
     })
 }
 
-pub(crate) fn get_full_pretok_regex() -> &'static Regex {
-    PRETOK_FULL_REGEX.get_or_init(|| {
-        let escaped_space = regex::escape("\u{2581}");
-        let special_token = r"<\|[^\s|]+\|>";
-        let url = r"https?://[a-zA-Z0-9][-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b(?:[-a-zA-Z0-9()@:%_\+.~#?&/=]*)";
-        let email = r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+";
-        let hashtag = format!(r"{}?#[\p{{L}}\p{{N}}_]+", escaped_space);
-        let mention = format!(r"{}?@[\p{{L}}\p{{N}}_]+", escaped_space);
-        let emoji = r"(?:[\U0001F300-\U0001FAFF]|[\u2600-\u26FF]|[\u2700-\u27BF])(?:[\uFE0E\uFE0F])?(?:[\U0001F3FB-\U0001F3FF])?(?:\u200D(?:[\U0001F300-\U0001FAFF]|[\u2600-\u26FF]|[\u2700-\u27BF])(?:[\uFE0E\uFE0F])?(?:[\U0001F3FB-\U0001F3FF])?)*";
-        let cjk = format!(r"{}?[\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]+", escaped_space);
-        let word = format!(r"{}?[\p{{L}}\p{{Nl}}\p{{No}}]+(?:['’][\p{{L}}\p{{Nl}}\p{{No}}]+)*", escaped_space);
-        let hex_number = format!(r"{}?0[xX][0-9a-fA-F]+|{}?0[bB][01]+", escaped_space, escaped_space);
-        // Issue #43: chunk numbers into 1-3 digit blocks (LLaMA-3/GPT-4 style).
-        // \d is Unicode \p{Nd} in the regex crate, matching Python's \d exactly;
-        // ASCII-only [0-9] would drop non-ASCII decimal digits entirely.
-        let number = format!(r"{}?\d{{1,3}}", escaped_space);
-        let space_marker = format!(r"{}+", escaped_space);
-        let whitespace = r"[\s\x1c-\x1f]+";
-        let punctuation = format!(r"{}?[^\p{{L}}\p{{N}}_\s\x1c-\x1f{}]|{}?_", escaped_space, escaped_space, escaped_space);
-        let patterns = vec![
-            special_token.to_string(),
-            url.to_string(),
-            email.to_string(),
-            hashtag,
-            mention,
-            emoji.to_string(),
-            cjk,
-            word,
-            hex_number,
-            number,
-            space_marker,
-            whitespace.to_string(),
-            punctuation,
-        ];
-        let combined = patterns.into_iter().map(|p| format!("(?:{})", p)).collect::<Vec<_>>().join("|");
-        Regex::new(&combined).unwrap()
-    })
-}
-
 #[cfg(feature = "python")]
 #[pyfunction]
 pub fn rust_pre_tokenize(text: &str) -> Vec<String> {
-    let re = get_full_pretok_regex();
-    snapped_pretokens(text, re)
+    snapped_pretokens(text)
 }
 
 /// Issue #41: UAX #29 extended grapheme cluster snapping.
@@ -332,8 +293,20 @@ fn snap_spans_to_graphemes(text: &str, spans: &[(usize, usize)]) -> Vec<(usize, 
 }
 
 #[cfg(feature = "python")]
-pub(crate) fn snapped_pretokens(text: &str, re: &Regex) -> Vec<String> {
-    let spans: Vec<(usize, usize)> = re.find_iter(text).map(|m| (m.start(), m.end())).collect();
+pub(crate) fn for_each_snapped_pretoken(
+    text: &str,
+    mut f: impl FnMut(&str) -> CoreResult<()>,
+) -> CoreResult<()> {
+    let spans = crate::pretokenizer::scan_pretoken_spans(text);
+    for (s, e) in snap_spans_to_graphemes(text, &spans) {
+        f(&text[s..e])?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "python")]
+pub(crate) fn snapped_pretokens(text: &str) -> Vec<String> {
+    let spans = crate::pretokenizer::scan_pretoken_spans(text);
     snap_spans_to_graphemes(text, &spans)
         .into_iter()
         .map(|(s, e)| text[s..e].to_string())
@@ -378,7 +351,11 @@ pub fn normalize_string_native(text: &str, space_char: char) -> String {
 pub fn pre_tokenize_native(text: &str, space_char: char) -> Vec<String> {
     let normalized = normalize_string_native(text, space_char);
     let re = get_pretok_regex();
-    snapped_pretokens(&normalized, re)
+    let spans: Vec<(usize, usize)> = re.find_iter(&normalized).map(|m| (m.start(), m.end())).collect();
+    snap_spans_to_graphemes(&normalized, &spans)
+        .into_iter()
+        .map(|(s, e)| normalized[s..e].to_string())
+        .collect()
 }
 
 /// Native end-to-end pipeline: raw texts -> normalize -> regex pre-tokenize -> Viterbi DAG -> token IDs.
@@ -549,12 +526,12 @@ pub(crate) fn encode_text_native_segments(
         collapse_whitespaces,
         strip_whitespace,
     )?;
-    let re = get_full_pretok_regex();
     let mut segments = Vec::new();
-    for chunk in snapped_pretokens(&normalized, re) {
-        let seg = decode_cached(chunk.as_str(), trie, byte_fallback).map_err(CoreError)?;
+    for_each_snapped_pretoken(&normalized, |chunk| {
+        let seg = decode_cached(chunk, trie, byte_fallback).map_err(CoreError)?;
         segments.push(seg);
-    }
+        Ok(())
+    })?;
     Ok(NativeTokens(segments))
 }
 
@@ -735,17 +712,17 @@ fn encode_text_native_ids_inner(
         collapse_whitespaces,
         strip_whitespace,
     )?;
-    let re = get_full_pretok_regex();
     let mut ids: Vec<u32> = Vec::new();
-    for chunk in snapped_pretokens(&normalized, re) {
-        let seg = decode_cached(chunk.as_str(), trie, byte_fallback).map_err(CoreError)?;
+    for_each_snapped_pretoken(&normalized, |chunk| {
+        let seg = decode_cached(chunk, trie, byte_fallback).map_err(CoreError)?;
         for (token, token_id, ..) in seg.iter() {
             let id = token_id.ok_or_else(|| {
                 CoreError(format!("rust_encode_text_native_ids: decoded token {:?} has no integer ID", token))
             })?;
             ids.push(id);
         }
-    }
+        Ok(())
+    })?;
     Ok(ids)
 }
 
@@ -878,6 +855,53 @@ pub fn rust_allocation_profile_native_batch<'py>(
     }
 }
 
+/// Measure pre-tokenizer scanner cold-path and fast-path trigger frequencies
+/// on normalized texts under the opt-in `allocation-profile` feature.
+#[cfg(all(feature = "python", feature = "allocation-profile"))]
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (texts, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false))]
+pub fn rust_pretok_trigger_stats<'py>(
+    texts: &Bound<'py, PyAny>,
+    space_char: char,
+    normalize_unicode: bool,
+    normalize_unicode_spaces: bool,
+    normalize_punctuation: bool,
+    lowercase: bool,
+    collapse_whitespaces: bool,
+    strip_whitespace: bool,
+) -> CoreResult<std::collections::HashMap<String, usize>> {
+    let borrowed = extract_borrowed_strings(texts)?;
+    let mut stats = crate::pretokenizer::ScanTriggerStats::default();
+    for text in &borrowed {
+        let normalized = normalize_inner(
+            text.as_ref(),
+            space_char,
+            normalize_unicode,
+            normalize_unicode_spaces,
+            normalize_punctuation,
+            lowercase,
+            collapse_whitespaces,
+            strip_whitespace,
+        )?;
+        crate::pretokenizer::count_pretoken_trigger_stats_for(&normalized, &mut stats);
+    }
+    let mut out = std::collections::HashMap::with_capacity(12);
+    out.insert("tokens_emitted".to_string(), stats.tokens_emitted);
+    out.insert("special_candidates".to_string(), stats.special_candidates);
+    out.insert("special_matched".to_string(), stats.special_matched);
+    out.insert("url_candidates".to_string(), stats.url_candidates);
+    out.insert("url_matched".to_string(), stats.url_matched);
+    out.insert("email_candidates".to_string(), stats.email_candidates);
+    out.insert("email_domain_checks".to_string(), stats.email_domain_checks);
+    out.insert("email_matched".to_string(), stats.email_matched);
+    out.insert("emoji_candidates".to_string(), stats.emoji_candidates);
+    out.insert("emoji_matched".to_string(), stats.emoji_matched);
+    out.insert("unicode_word_scans".to_string(), stats.unicode_word_scans);
+    out.insert("ascii_fast_tokens".to_string(), stats.ascii_fast_tokens);
+    Ok(out)
+}
+
 #[cfg(feature = "python")]
 #[allow(clippy::too_many_arguments)]
 fn profile_text_native(
@@ -902,21 +926,17 @@ fn profile_text_native(
         normalize_punctuation, lowercase, collapse_whitespaces, strip_whitespace,
     )?;
     ns[1] = start.elapsed().as_nanos() as u64;
-    let re = get_full_pretok_regex();
     let start = Instant::now();
-    let spans: Vec<(usize, usize)> = re.find_iter(&normalized)
-        .map(|m| (m.start(), m.end())).collect();
+    let spans = crate::pretokenizer::scan_pretoken_spans(&normalized);
     ns[2] = start.elapsed().as_nanos() as u64;
     let start = Instant::now();
     let spans = snap_spans_to_graphemes(&normalized, &spans);
-    let chunks: Vec<String> = spans.into_iter()
-        .map(|(s, e)| normalized[s..e].to_string()).collect();
     ns[3] = start.elapsed().as_nanos() as u64;
     let mut tokens = Vec::new();
     let mut ids = Vec::new();
-    for chunk in chunks {
+    for (s, e) in spans {
         let start = Instant::now();
-        let seg = decode_cached(&chunk, trie, byte_fallback).map_err(CoreError)?;
+        let seg = decode_cached(&normalized[s..e], trie, byte_fallback).map_err(CoreError)?;
         ns[4] += start.elapsed().as_nanos() as u64;
         let start = Instant::now();
         for (token, token_id, ..) in seg.iter() {
@@ -928,8 +948,8 @@ fn profile_text_native(
     Ok((tokens, ids, ns))
 }
 
-/// Per-row elapsed timing in nanoseconds: security, normalization, regex,
-/// grapheme snapping and chunk copies, cached segmentation, output copies.
+/// Per-row elapsed timing in nanoseconds for the security gate, normalization,
+/// pre-tokenization, grapheme snapping, cached segmentation, and output copies.
 #[cfg(feature = "python")]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
