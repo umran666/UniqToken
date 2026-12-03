@@ -13,11 +13,21 @@ from benchmarks import profile_hot_paths as profiler
 class HotPathProfilerTests(unittest.TestCase):
     def test_issue154_receipt_digests(self):
         archive = Path(__file__).resolve().parents[1] / "benchmarks" / "profiles" / "issue154"
-        for directory in (archive, archive / "canonical", archive / "baseline_profile"):
-            hashes = json.loads((directory / "manifest.json").read_bytes())["sha256"]
+        manifests = {
+            "manifest.json": {"results.json", "REPORT.md", "python_callstack.txt"},
+            "canonical/manifest.json": {"results.json", "REPORT.md"},
+            "baseline_profile/manifest.json": {"results.json", "REPORT.md"},
+            "trigger_manifest.json": {"trigger_stats.json", "trigger_stats_once_normalized.json"},
+        }
+        for relative_path, required_files in manifests.items():
+            manifest = archive / relative_path
+            hashes = json.loads(manifest.read_bytes())["sha256"]
+            with self.subTest(manifest=relative_path):
+                self.assertLessEqual(required_files, hashes.keys())
             for filename, expected in hashes.items():
-                with self.subTest(path=directory / filename):
-                    self.assertEqual(hashlib.sha256((directory / filename).read_bytes()).hexdigest(), expected)
+                receipt = manifest.parent / filename
+                with self.subTest(path=receipt):
+                    self.assertEqual(hashlib.sha256(receipt.read_bytes()).hexdigest(), expected)
 
     def test_corrected_trigger_counts_match_once_normalized_fixtures(self):
         from uniqtoken.pre_tokenizer import Normalizer, RegexPreTokenizer

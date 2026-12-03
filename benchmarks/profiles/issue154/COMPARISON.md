@@ -72,4 +72,6 @@ For a future canonical run, supply `--output` with a fresh directory outside the
 
 The original scanner reports, samples and call-stack are covered by their original manifests. [Hot-path manifest](manifest.json) · [Canonical manifest](canonical/manifest.json)
 
+The original and corrected trigger-count receipts have a separate SHA-256 manifest. [Trigger-count manifest](trigger_manifest.json)
+
 The recovered baseline scratch directory contained its report and samples. The recovery manifest records their SHA-256 digests at archival time. [Recovery manifest](baseline_profile/manifest.json)
