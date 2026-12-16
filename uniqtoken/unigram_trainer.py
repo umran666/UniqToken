@@ -31,14 +31,18 @@ except ImportError:
 class _TrackedDict(dict):
     """dict subclass that bumps a monotonic version on any in-place mutation."""
 
+    _version: int
+
     def __new__(cls, *args: Any, **kwargs: Any) -> _TrackedDict:
         obj = super().__new__(cls)
         obj._version = 0
         return obj
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self._version = 0
+        try:
+            super().__init__(*args, **kwargs)
+        finally:
+            self._version += 1
 
     def __setitem__(self, key: Any, value: Any) -> None:
         super().__setitem__(key, value)
@@ -74,17 +78,23 @@ class _TrackedDict(dict):
         return res
 
     def update(self, *args: Any, **kwargs: Any) -> None:
-        super().update(*args, **kwargs)
-        self._version += 1
+        try:
+            super().update(*args, **kwargs)
+        finally:
+            self._version += 1
 
     def __ior__(self, other: Any) -> _TrackedDict:  # type: ignore[misc]
-        super().__ior__(other)
-        self._version += 1
+        try:
+            super().__ior__(other)
+        finally:
+            self._version += 1
         return self
 
 
 class _TrackedList(list):
     """list subclass that bumps a monotonic version on any in-place mutation."""
+
+    _version: int
 
     def __new__(cls, *args: Any) -> _TrackedList:
         obj = super().__new__(cls)
@@ -92,8 +102,10 @@ class _TrackedList(list):
         return obj
 
     def __init__(self, *args: Any) -> None:
-        super().__init__(*args)
-        self._version = 0
+        try:
+            super().__init__(*args)
+        finally:
+            self._version += 1
 
     def __setitem__(self, index: Any, value: Any) -> None:
         super().__setitem__(index, value)
@@ -113,8 +125,10 @@ class _TrackedList(list):
             self._version += 1
 
     def extend(self, iterable: Any) -> None:
-        super().extend(iterable)
-        self._version += 1
+        try:
+            super().extend(iterable)
+        finally:
+            self._version += 1
 
     def insert(self, index: Any, value: Any) -> None:
         super().insert(index, value)
@@ -134,12 +148,16 @@ class _TrackedList(list):
         self._version += 1
 
     def sort(self, *args: Any, **kwargs: Any) -> None:
-        super().sort(*args, **kwargs)
-        self._version += 1
+        try:
+            super().sort(*args, **kwargs)
+        finally:
+            self._version += 1
 
     def __iadd__(self, other: Any) -> _TrackedList:  # type: ignore[misc]
-        super().__iadd__(other)
-        self._version += 1
+        try:
+            super().__iadd__(other)
+        finally:
+            self._version += 1
         return self
 
     def __imul__(self, value: Any) -> _TrackedList:  # type: ignore[misc]
@@ -176,10 +194,12 @@ class UnigramModel:
         self.__dict__["_cache_sig"] = fast_sig if fast_sig is not None else self._cache_signature()
 
     def __setattr__(self, name: str, value: Any) -> None:
-        if name in ("vocab", "token_to_id", "id_to_token") and type(value) is dict:
-            value = _TrackedDict(value)
-        elif name == "special_tokens" and type(value) is list:
-            value = _TrackedList(value)
+        if name in ("vocab", "token_to_id", "id_to_token", "special_tokens"):
+            if name != "special_tokens" and type(value) is dict:
+                value = _TrackedDict(value)
+            elif name == "special_tokens" and type(value) is list:
+                value = _TrackedList(value)
+            self.__dict__.pop("_cache_sig", None)
         super().__setattr__(name, value)
 
     def __getstate__(self) -> Dict[str, Any]:
@@ -253,8 +273,11 @@ class UnigramModel:
                 id_to_token._version,
                 id(special_tokens),
                 special_tokens._version,
+                type(self.max_subword_len),
                 self.max_subword_len,
+                type(self.byte_fallback),
                 self.byte_fallback,
+                type(self.unk_token),
                 self.unk_token,
             )
         return None

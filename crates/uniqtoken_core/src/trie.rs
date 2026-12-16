@@ -16,17 +16,21 @@ pub(crate) type CachedSegmentation = Arc<Vec<(String, Option<u32>, usize, usize)
 const SEG_CACHE_CAP: usize = 100_000;
 
 
+#[cfg(feature = "python")]
 const DEFAULT_BYTE_LOG_P: f64 = -10.0;
 
+#[cfg(feature = "python")]
 #[derive(Clone, Copy)]
 struct ByteFallbackTable([Option<f64>; 256]);
 
+#[cfg(feature = "python")]
 impl Default for ByteFallbackTable {
     fn default() -> Self {
         Self([None; 256])
     }
 }
 
+#[cfg(feature = "python")]
 #[inline]
 fn parse_byte_fallback_token(token: &str) -> Option<u8> {
     let b = token.as_bytes();
@@ -62,6 +66,7 @@ pub struct RustPrefixTrie {
     root: TrieNode,
     pub max_subword_len: Option<usize>,
     /// Precomputed byte-fallback log-probs for `<0x00>`..`<0xFF>`.
+    #[cfg(feature = "python")]
     byte_fallback_scores: ByteFallbackTable,
     /// Word-level segmentation memoization, shared across Rayon workers.
     /// Lives on the trie itself so it is invalidated automatically whenever
@@ -85,6 +90,7 @@ pub(crate) fn insert_token(
         return core_error("log_p must be finite");
     }
 
+    #[cfg(feature = "python")]
     if let Some(byte_val) = parse_byte_fallback_token(token) {
         trie.byte_fallback_scores.0[byte_val as usize] = Some(log_p);
     }
@@ -107,6 +113,7 @@ impl RustPrefixTrie {
         Self {
             root: TrieNode::default(),
             max_subword_len,
+            #[cfg(feature = "python")]
             byte_fallback_scores: ByteFallbackTable::default(),
             seg_cache: Arc::new(Mutex::new(AHashMap::with_capacity(8192))),
         }
@@ -154,6 +161,7 @@ impl RustPrefixTrie {
         Self {
             root: TrieNode::default(),
             max_subword_len,
+            #[cfg(feature = "python")]
             byte_fallback_scores: ByteFallbackTable::default(),
             seg_cache: Arc::new(Mutex::new(AHashMap::with_capacity(8192))),
         }
@@ -289,6 +297,7 @@ impl RustPrefixTrie {
     }
 
     /// Returns the precomputed log probability for `<0xBB>` (or `DEFAULT_BYTE_LOG_P`).
+    #[cfg(feature = "python")]
     #[inline]
     pub(crate) fn byte_fallback_log_p(&self, byte: u8) -> f64 {
         self.byte_fallback_scores.0[byte as usize].unwrap_or(DEFAULT_BYTE_LOG_P)
@@ -296,6 +305,7 @@ impl RustPrefixTrie {
 
     /// Zero-allocation prefix search over `chars[start..]`.
     /// Calls `f(char_len, log_p)` for each matched token and returns whether any matched.
+    #[cfg(feature = "python")]
     #[inline]
     pub(crate) fn for_each_prefix_chars<F>(&self, chars: &[char], start: usize, mut f: F) -> bool
     where
@@ -322,6 +332,7 @@ impl RustPrefixTrie {
 
     /// Zero-allocation ASCII prefix search over `bytes[start..]`.
     /// Calls `f(char_len, log_p)` for each matched token and returns whether any matched.
+    #[cfg(feature = "python")]
     #[inline]
     pub(crate) fn for_each_prefix_ascii<F>(&self, bytes: &[u8], start: usize, mut f: F) -> bool
     where

@@ -458,6 +458,7 @@ pub(crate) fn viterbi_decode_ascii(
     Ok(spans)
 }
 
+#[cfg(feature = "python")]
 #[inline]
 fn viterbi_count_ascii_with_bufs(
     bytes: &[u8],
@@ -505,6 +506,7 @@ fn viterbi_count_ascii_with_bufs(
     Ok(best_count[n])
 }
 
+#[cfg(feature = "python")]
 #[inline]
 fn viterbi_count_chars_with_bufs(
     chars: &[char],
@@ -558,6 +560,7 @@ fn viterbi_count_chars_with_bufs(
 }
 
 /// Allocation-free (for chunks <= 128 bytes) count-only Viterbi on ASCII bytes.
+#[cfg(feature = "python")]
 pub(crate) fn viterbi_count_ascii(
     bytes: &[u8],
     trie: &RustPrefixTrie,
@@ -584,6 +587,7 @@ pub(crate) fn viterbi_count_ascii(
 }
 
 /// Allocation-free (for chunks <= 128 chars) count-only Viterbi on Unicode chars.
+#[cfg(feature = "python")]
 pub(crate) fn viterbi_count_chars(
     chars: &[char],
     trie: &RustPrefixTrie,
@@ -610,6 +614,7 @@ pub(crate) fn viterbi_count_chars(
 }
 
 /// Count-only Viterbi wrapper dispatching between ASCII fast path and Unicode chars.
+#[cfg(feature = "python")]
 pub(crate) fn viterbi_count(
     text: &str,
     trie: &RustPrefixTrie,

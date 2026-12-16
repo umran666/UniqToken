@@ -210,7 +210,7 @@ class CountTokensParityTests(unittest.TestCase):
         d.popitem()
         del d["c"]
         d.clear()
-        self.assertEqual(d._version, 8)
+        self.assertEqual(d._version, 9)
 
         lst = _TrackedList([1, 2])
         lst.append(3)
@@ -225,7 +225,7 @@ class CountTokensParityTests(unittest.TestCase):
         lst[0] = 99
         del lst[0]
         lst.clear()
-        self.assertEqual(lst._version, 12)
+        self.assertEqual(lst._version, 13)
 
         sample = "hello world"
         tok_copy = copy.deepcopy(self.tok)
@@ -237,6 +237,55 @@ class CountTokensParityTests(unittest.TestCase):
         self.assertEqual(tok_unpickled.count_tokens(sample), len(tok_unpickled.encode_to_ids(sample)))
         tok_unpickled.model.vocab["<|unk|>"] = -50.0
         self.assertEqual(tok_unpickled.count_tokens(sample), len(tok_unpickled.encode_to_ids(sample)))
+
+    def test_sync_cache_edge_cases(self) -> None:
+        def _tiny_model() -> UnigramModel:
+            return UnigramModel(
+                vocab={"a": -1.0, "b": -1.0, "ab": -1.0, "<|unk|>": -20.0},
+                token_to_id={"a": 0, "b": 1, "ab": 2, "<|unk|>": 3},
+                id_to_token={0: "a", 1: "b", 2: "ab", 3: "<|unk|>"},
+                special_tokens=["<|unk|>"],
+                max_subword_len=2,
+                byte_fallback=False,
+            )
+
+        # 1. Direct __init__ call on existing tracked dict/list bumps version & invalidates cache
+        m1 = _tiny_model()
+        self.assertEqual(m1.encode("ab"), ["ab"])
+        m1.vocab.__init__({"a": -1.0, "b": -1.0, "ab": -10.0, "<|unk|>": -20.0})  # type: ignore[misc]
+        self.assertEqual(m1.encode("ab"), ["a", "b"])
+        prev_ver = m1.special_tokens._version  # type: ignore[attr-defined]
+        m1.special_tokens.__init__(["<|unk|>"])  # type: ignore[misc]
+        self.assertGreater(m1.special_tokens._version, prev_ver)  # type: ignore[attr-defined]
+
+        # 2. Partial bulk-mutation failure still bumps version & invalidates cache
+        m2 = _tiny_model()
+        self.assertEqual(m2.encode("ab"), ["ab"])
+        with self.assertRaises(ValueError):
+            m2.vocab.update([("ab", -10.0), ("bad",)])  # type: ignore[list-item]
+        self.assertEqual(m2.encode("ab"), ["a", "b"])
+
+        # 3. Double container replacement invalidates _cache_sig even if id() is reused
+        m3 = _tiny_model()
+        self.assertEqual(m3.encode("ab"), ["ab"])
+        m3.vocab = {"a": -1.0, "b": -1.0, "ab": -5.0, "<|unk|>": -20.0}
+        m3.vocab = {"a": -1.0, "b": -1.0, "ab": -10.0, "<|unk|>": -20.0}
+        self.assertNotIn("_cache_sig", m3.__dict__)
+        self.assertEqual(m3.encode("ab"), ["a", "b"])
+
+        # 4. Scalar type changes (1 -> True / 1.0, True -> 1) are not masked by tuple equality
+        m4 = _tiny_model()
+        self.assertEqual(m4.encode("ab"), ["ab"])
+        m4.byte_fallback = 1  # type: ignore[assignment]
+        with self.assertRaises(TypeError):
+            m4.encode("ab")
+
+        m5 = _tiny_model()
+        m5.max_subword_len = 1
+        self.assertEqual(m5.encode("ab"), ["a", "b"])
+        m5.max_subword_len = True  # type: ignore[assignment]
+        with self.assertRaises(ValueError):
+            m5.encode("ab")
 
     def test_num_workers_one_avoids_rayon_batch(self) -> None:
         texts = [f"sequential worker check {i}" for i in range(40)]
