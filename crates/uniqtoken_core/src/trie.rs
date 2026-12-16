@@ -16,6 +16,37 @@ pub(crate) type CachedSegmentation = Arc<Vec<(String, Option<u32>, usize, usize)
 const SEG_CACHE_CAP: usize = 100_000;
 
 
+const DEFAULT_BYTE_LOG_P: f64 = -10.0;
+
+#[derive(Clone, Copy)]
+struct ByteFallbackTable([Option<f64>; 256]);
+
+impl Default for ByteFallbackTable {
+    fn default() -> Self {
+        Self([None; 256])
+    }
+}
+
+#[inline]
+fn parse_byte_fallback_token(token: &str) -> Option<u8> {
+    let b = token.as_bytes();
+    if b.len() != 6 || b[0] != b'<' || b[1] != b'0' || b[2] != b'x' || b[5] != b'>' {
+        return None;
+    }
+    let hi = match b[3] {
+        b'0'..=b'9' => b[3] - b'0',
+        b'A'..=b'F' => b[3] - b'A' + 10,
+        _ => return None,
+    };
+    let lo = match b[4] {
+        b'0'..=b'9' => b[4] - b'0',
+        b'A'..=b'F' => b[4] - b'A' + 10,
+        _ => return None,
+    };
+    Some((hi << 4) | lo)
+}
+
+
 #[derive(Default, Clone)]
 pub struct TrieNode {
     pub children: AHashMap<char, TrieNode>,
@@ -30,6 +61,8 @@ pub struct TrieNode {
 pub struct RustPrefixTrie {
     root: TrieNode,
     pub max_subword_len: Option<usize>,
+    /// Precomputed byte-fallback log-probs for `<0x00>`..`<0xFF>`.
+    byte_fallback_scores: ByteFallbackTable,
     /// Word-level segmentation memoization, shared across Rayon workers.
     /// Lives on the trie itself so it is invalidated automatically whenever
     /// the vocabulary changes (Python builds a fresh RustPrefixTrie per vocab).
@@ -52,6 +85,10 @@ pub(crate) fn insert_token(
         return core_error("log_p must be finite");
     }
 
+    if let Some(byte_val) = parse_byte_fallback_token(token) {
+        trie.byte_fallback_scores.0[byte_val as usize] = Some(log_p);
+    }
+
     let mut curr = &mut trie.root;
     for ch in token.chars() {
         curr = curr.children.entry(ch).or_default();
@@ -70,6 +107,7 @@ impl RustPrefixTrie {
         Self {
             root: TrieNode::default(),
             max_subword_len,
+            byte_fallback_scores: ByteFallbackTable::default(),
             seg_cache: Arc::new(Mutex::new(AHashMap::with_capacity(8192))),
         }
     }
@@ -116,6 +154,7 @@ impl RustPrefixTrie {
         Self {
             root: TrieNode::default(),
             max_subword_len,
+            byte_fallback_scores: ByteFallbackTable::default(),
             seg_cache: Arc::new(Mutex::new(AHashMap::with_capacity(8192))),
         }
     }
@@ -247,6 +286,65 @@ impl RustPrefixTrie {
             }
         }
         results
+    }
+
+    /// Returns the precomputed log probability for `<0xBB>` (or `DEFAULT_BYTE_LOG_P`).
+    #[inline]
+    pub(crate) fn byte_fallback_log_p(&self, byte: u8) -> f64 {
+        self.byte_fallback_scores.0[byte as usize].unwrap_or(DEFAULT_BYTE_LOG_P)
+    }
+
+    /// Zero-allocation prefix search over `chars[start..]`.
+    /// Calls `f(char_len, log_p)` for each matched token and returns whether any matched.
+    #[inline]
+    pub(crate) fn for_each_prefix_chars<F>(&self, chars: &[char], start: usize, mut f: F) -> bool
+    where
+        F: FnMut(usize, f64),
+    {
+        let mut current = &self.root;
+        let max_len = self.max_subword_len.unwrap_or(usize::MAX);
+        let mut any_match = false;
+        for (offset, ch) in chars[start..].iter().enumerate() {
+            if offset >= max_len {
+                break;
+            }
+            let Some(next) = current.children.get(ch) else {
+                break;
+            };
+            current = next;
+            if current.is_terminal && current.token.is_some() {
+                any_match = true;
+                f(offset + 1, current.log_p);
+            }
+        }
+        any_match
+    }
+
+    /// Zero-allocation ASCII prefix search over `bytes[start..]`.
+    /// Calls `f(char_len, log_p)` for each matched token and returns whether any matched.
+    #[inline]
+    pub(crate) fn for_each_prefix_ascii<F>(&self, bytes: &[u8], start: usize, mut f: F) -> bool
+    where
+        F: FnMut(usize, f64),
+    {
+        let mut current = &self.root;
+        let max_len = self.max_subword_len.unwrap_or(usize::MAX);
+        let mut any_match = false;
+        for (offset, &b) in bytes[start..].iter().enumerate() {
+            if offset >= max_len {
+                break;
+            }
+            let ch = b as char;
+            let Some(next) = current.children.get(&ch) else {
+                break;
+            };
+            current = next;
+            if current.is_terminal && current.token.is_some() {
+                any_match = true;
+                f(offset + 1, current.log_p);
+            }
+        }
+        any_match
     }
 
     pub(crate) fn exact_metadata(&self, token: &str) -> Option<(Option<u32>, f64)> {

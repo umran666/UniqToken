@@ -28,6 +28,126 @@ except ImportError:
     _HAS_UNIQTOKEN_CORE = False
 
 
+class _TrackedDict(dict):
+    """dict subclass that bumps a monotonic version on any in-place mutation."""
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> _TrackedDict:
+        obj = super().__new__(cls)
+        obj._version = 0
+        return obj
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._version = 0
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        super().__setitem__(key, value)
+        self._version += 1
+
+    def __delitem__(self, key: Any) -> None:
+        super().__delitem__(key)
+        self._version += 1
+
+    def clear(self) -> None:
+        if self:
+            super().clear()
+            self._version += 1
+
+    def pop(self, *args: Any) -> Any:
+        key = args[0] if args else None
+        existed = len(args) > 0 and key in self
+        res = super().pop(*args)
+        if existed:
+            self._version += 1
+        return res
+
+    def popitem(self) -> Tuple[Any, Any]:
+        res = super().popitem()
+        self._version += 1
+        return res
+
+    def setdefault(self, key: Any, default: Any = None) -> Any:
+        existed = key in self
+        res = super().setdefault(key, default)
+        if not existed:
+            self._version += 1
+        return res
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        super().update(*args, **kwargs)
+        self._version += 1
+
+    def __ior__(self, other: Any) -> _TrackedDict:  # type: ignore[misc]
+        super().__ior__(other)
+        self._version += 1
+        return self
+
+
+class _TrackedList(list):
+    """list subclass that bumps a monotonic version on any in-place mutation."""
+
+    def __new__(cls, *args: Any) -> _TrackedList:
+        obj = super().__new__(cls)
+        obj._version = 0
+        return obj
+
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        self._version = 0
+
+    def __setitem__(self, index: Any, value: Any) -> None:
+        super().__setitem__(index, value)
+        self._version += 1
+
+    def __delitem__(self, index: Any) -> None:
+        super().__delitem__(index)
+        self._version += 1
+
+    def append(self, value: Any) -> None:
+        super().append(value)
+        self._version += 1
+
+    def clear(self) -> None:
+        if self:
+            super().clear()
+            self._version += 1
+
+    def extend(self, iterable: Any) -> None:
+        super().extend(iterable)
+        self._version += 1
+
+    def insert(self, index: Any, value: Any) -> None:
+        super().insert(index, value)
+        self._version += 1
+
+    def pop(self, index: Any = -1) -> Any:
+        res = super().pop(index)
+        self._version += 1
+        return res
+
+    def remove(self, value: Any) -> None:
+        super().remove(value)
+        self._version += 1
+
+    def reverse(self) -> None:
+        super().reverse()
+        self._version += 1
+
+    def sort(self, *args: Any, **kwargs: Any) -> None:
+        super().sort(*args, **kwargs)
+        self._version += 1
+
+    def __iadd__(self, other: Any) -> _TrackedList:  # type: ignore[misc]
+        super().__iadd__(other)
+        self._version += 1
+        return self
+
+    def __imul__(self, value: Any) -> _TrackedList:  # type: ignore[misc]
+        super().__imul__(value)
+        self._version += 1
+        return self
+
+
 @dataclass
 class UnigramModel:
     """
@@ -44,6 +164,30 @@ class UnigramModel:
 
     def __post_init__(self) -> None:
         self._validate_invariants()
+        if type(self.vocab) is dict:
+            object.__setattr__(self, "vocab", _TrackedDict(self.vocab))
+        if type(self.token_to_id) is dict:
+            object.__setattr__(self, "token_to_id", _TrackedDict(self.token_to_id))
+        if type(self.id_to_token) is dict:
+            object.__setattr__(self, "id_to_token", _TrackedDict(self.id_to_token))
+        if type(self.special_tokens) is list:
+            object.__setattr__(self, "special_tokens", _TrackedList(self.special_tokens))
+        fast_sig = self._fast_cache_signature()
+        self.__dict__["_cache_sig"] = fast_sig if fast_sig is not None else self._cache_signature()
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in ("vocab", "token_to_id", "id_to_token") and type(value) is dict:
+            value = _TrackedDict(value)
+        elif name == "special_tokens" and type(value) is list:
+            value = _TrackedList(value)
+        super().__setattr__(name, value)
+
+    def __getstate__(self) -> Dict[str, Any]:
+        """Exclude non-picklable/transient caches when pickling or deepcopying."""
+        state = self.__dict__.copy()
+        for cache_key in ("_trie", "_rust_trie", "_seg_cache", "_cache_sig"):
+            state.pop(cache_key, None)
+        return state
 
     def _validate_invariants(self) -> None:
         """Reject model states whose IDs or scores cannot be decoded exactly."""
@@ -88,6 +232,33 @@ class UnigramModel:
         # embedding tables must cover the highest assigned ID.
         return max(self.token_to_id.values(), default=-1) + 1
 
+    def _fast_cache_signature(self) -> Optional[Tuple[object, ...]]:
+        """O(1) version-based fingerprint when containers are tracked, else None."""
+        vocab = self.vocab
+        token_to_id = self.token_to_id
+        id_to_token = self.id_to_token
+        special_tokens = self.special_tokens
+        if (
+            isinstance(vocab, _TrackedDict)
+            and isinstance(token_to_id, _TrackedDict)
+            and isinstance(id_to_token, _TrackedDict)
+            and isinstance(special_tokens, _TrackedList)
+        ):
+            return (
+                id(vocab),
+                vocab._version,
+                id(token_to_id),
+                token_to_id._version,
+                id(id_to_token),
+                id_to_token._version,
+                id(special_tokens),
+                special_tokens._version,
+                self.max_subword_len,
+                self.byte_fallback,
+                self.unk_token,
+            )
+        return None
+
     def _cache_signature(self) -> Tuple[object, ...]:
         """Fingerprint mutable public state that changes segmentation semantics."""
         return (
@@ -102,11 +273,20 @@ class UnigramModel:
 
     def _sync_cache(self) -> None:
         """Invalidates caches after any externally visible model-state mutation."""
+        fast_sig = self._fast_cache_signature()
+        if fast_sig is not None:
+            if self.__dict__.get("_cache_sig") == fast_sig:
+                return
+            self._validate_invariants()
+            self.clear_cache()
+            self.__dict__["_cache_sig"] = fast_sig
+            return
+
         self._validate_invariants()
         sig = self._cache_signature()
         if self.__dict__.get("_cache_sig") != sig:
             self.clear_cache()
-            self._cache_sig = sig
+            self.__dict__["_cache_sig"] = sig
 
     def _get_trie(self) -> PrefixTrie:
         """Builds (and caches) a PrefixTrie over the current vocab for fast lattice search."""

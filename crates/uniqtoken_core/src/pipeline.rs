@@ -7,7 +7,9 @@ use crate::normalizer::normalize_inner;
 #[cfg(feature = "python")]
 use crate::trie::RustPrefixTrie;
 #[cfg(feature = "python")]
-use crate::viterbi::decode_cached;
+use crate::viterbi::{decode_cached, viterbi_count};
+#[cfg(feature = "python")]
+use std::borrow::Cow;
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 #[cfg(feature = "python")]
@@ -238,6 +240,106 @@ fn snap_spans_to_graphemes(text: &str, spans: &[(usize, usize)]) -> Vec<(usize, 
 }
 
 #[cfg(feature = "python")]
+#[inline]
+fn only_ascii_no_cr_and_metaspace(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b < 0x80 {
+            if b == b'\r' {
+                return false;
+            }
+            i += 1;
+        } else if i + 2 < bytes.len() && b == 0xE2 && bytes[i + 1] == 0x96 && bytes[i + 2] == 0x81 {
+            i += 3;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(feature = "python")]
+fn for_each_snapped_pretoken<F>(text: &str, re: &Regex, mut f: F) -> CoreResult<()>
+where
+    F: FnMut(&str) -> CoreResult<()>,
+{
+    if only_ascii_no_cr_and_metaspace(text) {
+        for m in re.find_iter(text) {
+            f(m.as_str())?;
+        }
+        return Ok(());
+    }
+
+    let spans: Vec<(usize, usize)> = re.find_iter(text).map(|m| (m.start(), m.end())).collect();
+    if spans.is_empty() {
+        return Ok(());
+    }
+
+    let mut boundaries = vec![0u8; text.len() + 1];
+    for (idx, _) in text.grapheme_indices(true) {
+        boundaries[idx] = 1;
+    }
+    boundaries[text.len()] = 1;
+    let advance = |off: usize| -> usize { text[off..].chars().next().map_or(1, |c| c.len_utf8()) };
+
+    let mut emitted_any = false;
+    let mut i = 0;
+    while i < spans.len() {
+        let (s, mut e) = spans[i];
+        if boundaries[s] == 0 && emitted_any {
+            // Mirror snap_spans_to_graphemes: an unsnapped start merges into the previous span.
+            // Since we stream slices, fall back to snap_spans_to_graphemes for rare orphan-start cases.
+            for (ss, ee) in snap_spans_to_graphemes(text, &spans) {
+                f(&text[ss..ee])?;
+            }
+            return Ok(());
+        }
+        while boundaries[e] == 0 && e < text.len() {
+            e += advance(e);
+        }
+        while i + 1 < spans.len() && spans[i + 1].0 < e {
+            i += 1;
+            if spans[i].1 > e {
+                e = spans[i].1;
+                while boundaries[e] == 0 && e < text.len() {
+                    e += advance(e);
+                }
+            }
+        }
+        if !emitted_any && s < e {
+            if let Some(first) = text[s..e].chars().next() {
+                if is_combining_mark(first) && i + 1 < spans.len() {
+                    e = spans[i + 1].1;
+                    while boundaries[e] == 0 && e < text.len() {
+                        e += advance(e);
+                    }
+                    let mut j = i + 1;
+                    while j + 1 < spans.len() && spans[j + 1].0 < e {
+                        j += 1;
+                        if spans[j].1 > e {
+                            e = spans[j].1;
+                            while boundaries[e] == 0 && e < text.len() {
+                                e += advance(e);
+                            }
+                        }
+                    }
+                    i = j + 1;
+                    emitted_any = true;
+                    f(&text[s..e])?;
+                    continue;
+                }
+            }
+        }
+        emitted_any = true;
+        f(&text[s..e])?;
+        i += 1;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "python")]
 pub(crate) fn snapped_pretokens(text: &str, re: &Regex) -> Vec<String> {
     let spans: Vec<(usize, usize)> = re.find_iter(text).map(|m| (m.start(), m.end())).collect();
     snap_spans_to_graphemes(text, &spans)
@@ -366,6 +468,64 @@ fn native_security_gate(text: &str) -> CoreResult<()> {
         return core_error("text contains control-token syntax after NFKC; use the Python pipeline");
     }
     Ok(())
+}
+
+#[cfg(feature = "python")]
+#[inline]
+fn native_security_gate_fast(text: &str) -> CoreResult<()> {
+    if text.is_ascii() {
+        if text.contains("<|") {
+            return core_error("text contains control-token syntax after NFKC; use the Python pipeline");
+        }
+        return Ok(());
+    }
+    native_security_gate(text)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg(feature = "python")]
+fn normalize_cow_fast<'a>(
+    text: &'a str,
+    space_char: char,
+    normalize_unicode: bool,
+    normalize_unicode_spaces: bool,
+    normalize_punctuation: bool,
+    lowercase: bool,
+    collapse_whitespaces: bool,
+    strip_whitespace: bool,
+) -> CoreResult<Cow<'a, str>> {
+    if text.is_ascii()
+        && !normalize_punctuation
+        && !lowercase
+        && !collapse_whitespaces
+        && !strip_whitespace
+        && (space_char as u32) >= 0x80
+        && !matches!(space_char, '\u{E000}' | '\u{E001}')
+    {
+        if !text.as_bytes().contains(&b' ') {
+            return Ok(Cow::Borrowed(text));
+        }
+        let mut out = String::with_capacity(text.len() + 8);
+        for &b in text.as_bytes() {
+            if b == b' ' {
+                out.push(space_char);
+            } else {
+                out.push(b as char);
+            }
+        }
+        return Ok(Cow::Owned(out));
+    }
+    normalize_inner(
+        text,
+        space_char,
+        normalize_unicode,
+        normalize_unicode_spaces,
+        normalize_punctuation,
+        lowercase,
+        collapse_whitespaces,
+        strip_whitespace,
+    )
+    .map(Cow::Owned)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -628,9 +788,188 @@ pub fn rust_encode_text_native_ids_batch<'py>(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
+#[cfg(feature = "python")]
+fn count_text_native_inner(
+    text: &str,
+    trie: &RustPrefixTrie,
+    byte_fallback: bool,
+    space_char: char,
+    normalize_unicode: bool,
+    normalize_unicode_spaces: bool,
+    normalize_punctuation: bool,
+    lowercase: bool,
+    collapse_whitespaces: bool,
+    strip_whitespace: bool,
+) -> CoreResult<usize> {
+    if text.is_empty() {
+        return Ok(0);
+    }
+    native_security_gate_fast(text)?;
+    let normalized = normalize_cow_fast(
+        text,
+        space_char,
+        normalize_unicode,
+        normalize_unicode_spaces,
+        normalize_punctuation,
+        lowercase,
+        collapse_whitespaces,
+        strip_whitespace,
+    )?;
+    let re = get_full_pretok_regex();
+    let mut total_tokens: usize = 0;
+    for_each_snapped_pretoken(normalized.as_ref(), re, |chunk| {
+        total_tokens += viterbi_count(chunk, trie, byte_fallback).map_err(CoreError)?;
+        Ok(())
+    })?;
+    Ok(total_tokens)
+}
+
+/// Fused single-text token count: normalize + pre-tokenize + allocation-free Viterbi count in ONE FFI call.
+#[cfg(feature = "python")]
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (text, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false))]
+pub fn rust_count_tokens(
+    text: &str,
+    trie: &RustPrefixTrie,
+    byte_fallback: bool,
+    space_char: char,
+    normalize_unicode: bool,
+    normalize_unicode_spaces: bool,
+    normalize_punctuation: bool,
+    lowercase: bool,
+    collapse_whitespaces: bool,
+    strip_whitespace: bool,
+) -> CoreResult<usize> {
+    count_text_native_inner(
+        text,
+        trie,
+        byte_fallback,
+        space_char,
+        normalize_unicode,
+        normalize_unicode_spaces,
+        normalize_punctuation,
+        lowercase,
+        collapse_whitespaces,
+        strip_whitespace,
+    )
+}
+
+/// Fused batch token count: zero-copy PyBackedStr borrow + Rayon across texts when len >= 2 and (len >= 32 or total_bytes >= 16384).
+#[cfg(feature = "python")]
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (texts, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false))]
+pub fn rust_count_tokens_batch<'py>(
+    py: Python<'py>,
+    texts: &Bound<'py, PyAny>,
+    trie: &RustPrefixTrie,
+    byte_fallback: bool,
+    space_char: char,
+    normalize_unicode: bool,
+    normalize_unicode_spaces: bool,
+    normalize_punctuation: bool,
+    lowercase: bool,
+    collapse_whitespaces: bool,
+    strip_whitespace: bool,
+) -> CoreResult<Vec<usize>> {
+    let borrowed = extract_borrowed_strings(texts)?;
+    let total_bytes: usize = borrowed.iter().map(|s| s.len()).sum();
+    if borrowed.len() >= 2 && (borrowed.len() >= 32 || total_bytes >= 16_384) {
+        return py.detach(|| {
+            borrowed
+                .par_iter()
+                .map(|text| {
+                    count_text_native_inner(
+                        text.as_ref(),
+                        trie,
+                        byte_fallback,
+                        space_char,
+                        normalize_unicode,
+                        normalize_unicode_spaces,
+                        normalize_punctuation,
+                        lowercase,
+                        collapse_whitespaces,
+                        strip_whitespace,
+                    )
+                })
+                .collect()
+        });
+    }
+    borrowed
+        .iter()
+        .map(|text| {
+            count_text_native_inner(
+                text.as_ref(),
+                trie,
+                byte_fallback,
+                space_char,
+                normalize_unicode,
+                normalize_unicode_spaces,
+                normalize_punctuation,
+                lowercase,
+                collapse_whitespaces,
+                strip_whitespace,
+            )
+        })
+        .collect()
+}
+
 #[cfg(all(test, feature = "python"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn count_pipeline_matches_encode_ids_pipeline() {
+        let mut trie = RustPrefixTrie::new(Some(16));
+        let vocab = [
+            ("▁hello", -0.5, 0),
+            ("▁world", -0.6, 1),
+            ("hello", -0.7, 2),
+            ("▁", -1.2, 3),
+            ("a", -1.5, 4),
+            ("aa", -3.0, 5),
+            ("!", -1.1, 6),
+        ];
+        for (tok, lp, id) in vocab {
+            trie.insert(tok, lp, Some(id)).unwrap();
+        }
+        let samples = [
+            "",
+            "hello world!",
+            "hello\r\nworld   aa a!",
+            "नमस्ते दुनिया 😀 hello!",
+            "▁hello  world\t\n0x1234",
+            "ﬁancée naïve café",
+        ];
+        let re = get_full_pretok_regex();
+        for s in samples {
+            let norm_a = normalize_inner(s, '\u{2581}', true, true, false, false, false, false).unwrap();
+            let norm_b = normalize_cow_fast(s, '\u{2581}', true, true, false, false, false, false).unwrap();
+            assert_eq!(norm_a, norm_b.as_ref());
+
+            let expected_chunks = snapped_pretokens(&norm_a, re);
+            let mut got_chunks = Vec::new();
+            for_each_snapped_pretoken(&norm_a, re, |c| {
+                got_chunks.push(c.to_string());
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(got_chunks, expected_chunks, "pretoken mismatch on {:?}", s);
+
+            let expected_len = encode_text_native_inner(
+                s, &trie, true, '\u{2581}', true, true, false, false, false, false,
+            )
+            .unwrap()
+            .len();
+            let got_count = count_text_native_inner(
+                s, &trie, true, '\u{2581}', true, true, false, false, false, false,
+            )
+            .unwrap();
+            assert_eq!(got_count, expected_len, "count mismatch on {:?}", s);
+        }
+    }
 
     #[test]
     fn security_gate_refuses_nfkc_synthesized_control_syntax() {
