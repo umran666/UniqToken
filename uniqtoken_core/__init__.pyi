@@ -106,6 +106,30 @@ def rust_encode_text_native_ids_batch(
     collapse_whitespaces: bool = False,
     strip_whitespace: bool = False,
 ) -> List[List[int]]: ...
+def rust_count_tokens(
+    text: str,
+    trie: RustPrefixTrie,
+    byte_fallback: bool = True,
+    space_char: str = "\u2581",
+    normalize_unicode: bool = True,
+    normalize_unicode_spaces: bool = True,
+    normalize_punctuation: bool = False,
+    lowercase: bool = False,
+    collapse_whitespaces: bool = False,
+    strip_whitespace: bool = False,
+) -> int: ...
+def rust_count_tokens_batch(
+    texts: Sequence[str],
+    trie: RustPrefixTrie,
+    byte_fallback: bool = True,
+    space_char: str = "\u2581",
+    normalize_unicode: bool = True,
+    normalize_unicode_spaces: bool = True,
+    normalize_punctuation: bool = False,
+    lowercase: bool = False,
+    collapse_whitespaces: bool = False,
+    strip_whitespace: bool = False,
+) -> List[int]: ...
 def rust_profile_native_batch(
     texts: Sequence[str],
     trie: RustPrefixTrie,

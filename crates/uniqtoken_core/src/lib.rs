@@ -23,9 +23,9 @@ pub mod wasm;
 use normalizer::{rust_normalize, rust_normalize_with_alignment};
 #[cfg(feature = "python")]
 use pipeline::{
-    rust_encode_text_batch, python_encode_text_native, python_encode_text_native_batch, rust_encode_text_native_ids,
-    rust_encode_text_native_ids_batch, rust_pre_tokenize,
-    rust_profile_native_batch,
+    rust_count_tokens, rust_count_tokens_batch, rust_encode_text_batch, python_encode_text_native,
+    python_encode_text_native_batch, rust_encode_text_native_ids, rust_encode_text_native_ids_batch,
+    rust_pre_tokenize, rust_profile_native_batch,
 };
 #[cfg(feature = "python")]
 use rust_tokenizer::{rust_diagnostic_batch, RustTokenizer};
@@ -60,6 +60,8 @@ fn uniqtoken_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(python_encode_text_native_batch, m)?)?;
     m.add_function(wrap_pyfunction!(rust_encode_text_native_ids, m)?)?;
     m.add_function(wrap_pyfunction!(rust_encode_text_native_ids_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(rust_count_tokens, m)?)?;
+    m.add_function(wrap_pyfunction!(rust_count_tokens_batch, m)?)?;
     m.add_function(wrap_pyfunction!(rust_profile_native_batch, m)?)?;
     #[cfg(feature = "allocation-profile")]
     m.add_function(wrap_pyfunction!(pipeline::rust_allocation_profile_native_batch, m)?)?;

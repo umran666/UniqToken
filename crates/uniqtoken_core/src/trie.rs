@@ -16,6 +16,41 @@ pub(crate) type CachedSegmentation = Arc<Vec<(String, Option<u32>, usize, usize)
 const SEG_CACHE_CAP: usize = 100_000;
 
 
+#[cfg(feature = "python")]
+const DEFAULT_BYTE_LOG_P: f64 = -10.0;
+
+#[cfg(feature = "python")]
+#[derive(Clone, Copy)]
+struct ByteFallbackTable([Option<f64>; 256]);
+
+#[cfg(feature = "python")]
+impl Default for ByteFallbackTable {
+    fn default() -> Self {
+        Self([None; 256])
+    }
+}
+
+#[cfg(feature = "python")]
+#[inline]
+fn parse_byte_fallback_token(token: &str) -> Option<u8> {
+    let b = token.as_bytes();
+    if b.len() != 6 || b[0] != b'<' || b[1] != b'0' || b[2] != b'x' || b[5] != b'>' {
+        return None;
+    }
+    let hi = match b[3] {
+        b'0'..=b'9' => b[3] - b'0',
+        b'A'..=b'F' => b[3] - b'A' + 10,
+        _ => return None,
+    };
+    let lo = match b[4] {
+        b'0'..=b'9' => b[4] - b'0',
+        b'A'..=b'F' => b[4] - b'A' + 10,
+        _ => return None,
+    };
+    Some((hi << 4) | lo)
+}
+
+
 #[derive(Default, Clone)]
 pub struct TrieNode {
     pub children: AHashMap<char, TrieNode>,
@@ -30,6 +65,9 @@ pub struct TrieNode {
 pub struct RustPrefixTrie {
     root: TrieNode,
     pub max_subword_len: Option<usize>,
+    /// Precomputed byte-fallback log-probs for `<0x00>`..`<0xFF>`.
+    #[cfg(feature = "python")]
+    byte_fallback_scores: ByteFallbackTable,
     /// Word-level segmentation memoization, shared across Rayon workers.
     /// Lives on the trie itself so it is invalidated automatically whenever
     /// the vocabulary changes (Python builds a fresh RustPrefixTrie per vocab).
@@ -52,6 +90,11 @@ pub(crate) fn insert_token(
         return core_error("log_p must be finite");
     }
 
+    #[cfg(feature = "python")]
+    if let Some(byte_val) = parse_byte_fallback_token(token) {
+        trie.byte_fallback_scores.0[byte_val as usize] = Some(log_p);
+    }
+
     let mut curr = &mut trie.root;
     for ch in token.chars() {
         curr = curr.children.entry(ch).or_default();
@@ -70,6 +113,8 @@ impl RustPrefixTrie {
         Self {
             root: TrieNode::default(),
             max_subword_len,
+            #[cfg(feature = "python")]
+            byte_fallback_scores: ByteFallbackTable::default(),
             seg_cache: Arc::new(Mutex::new(AHashMap::with_capacity(8192))),
         }
     }
@@ -116,6 +161,8 @@ impl RustPrefixTrie {
         Self {
             root: TrieNode::default(),
             max_subword_len,
+            #[cfg(feature = "python")]
+            byte_fallback_scores: ByteFallbackTable::default(),
             seg_cache: Arc::new(Mutex::new(AHashMap::with_capacity(8192))),
         }
     }
@@ -295,6 +342,13 @@ impl RustPrefixTrie {
             }
         }
         results
+    }
+
+    /// Returns the precomputed log probability for `<0xBB>` (or `DEFAULT_BYTE_LOG_P`).
+    #[cfg(feature = "python")]
+    #[inline]
+    pub(crate) fn byte_fallback_log_p(&self, byte: u8) -> f64 {
+        self.byte_fallback_scores.0[byte as usize].unwrap_or(DEFAULT_BYTE_LOG_P)
     }
 
     pub(crate) fn exact_metadata(&self, token: &str) -> Option<(Option<u32>, f64)> {

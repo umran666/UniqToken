@@ -288,6 +288,22 @@ class CustomTokenizer:
             return None
         return _native_core.rust_encode_text_native_ids_batch(texts, rust_trie, self.model.byte_fallback, **kwargs)
 
+    def _count_tokens_native_batch(self, texts: Sequence[str]) -> Optional[List[int]]:
+        """Batch-count tokens via fused native pipeline (one FFI, allocation-free Viterbi, Rayon across texts)."""
+        kwargs = self._native_pipeline_kwargs()
+        if kwargs is None:
+            return None
+        native_count_batch = native_function(_native_core, "rust_count_tokens_batch")
+        if native_count_batch is None:
+            return None
+        assert _native_core is not None
+        rust_trie = self.model._get_rust_trie()
+        if rust_trie is None:
+            return None
+        if any(self._requires_python_security(text) for text in texts):
+            return None
+        return native_count_batch(texts, rust_trie, self.model.byte_fallback, **kwargs)
+
     def _apply_cross_word_merges(self, tokens: List[str], dropout_prob: float = 0.0) -> List[str]:
         """Greedily fuses adjacent tokens until no SuperBPE merge remains.
 
@@ -917,6 +933,42 @@ class CustomTokenizer:
         unk_id = self.model.token_to_id.get(self.model.unk_token, 0)
         return [self.model.token_to_id.get(t, unk_id) for t in tokens]
 
+    def count_tokens(
+        self,
+        text: str,
+        allowed_special: Union[str, Set[str], List[str]] = "none",
+        disallowed_special_action: str = "escape",
+        dropout_prob: float = 0.0,
+    ) -> int:
+        """Counts the number of tokens produced for ``text`` without allocating token lists or IDs."""
+        if not isinstance(text, str):
+            raise TypeError(f"text must be a string, got {type(text).__name__}")
+        _validate_dropout_prob(dropout_prob)
+        if not text:
+            return 0
+
+        native_kwargs = self._native_pipeline_kwargs()
+        if (
+            native_kwargs is not None
+            and dropout_prob == 0.0
+            and allowed_special == "none"
+            and disallowed_special_action == "escape"
+        ):
+            native_count = native_function(_native_core, "rust_count_tokens")
+            if native_count is not None:
+                rust_trie = self.model._get_rust_trie()
+                if rust_trie is not None and not self._requires_python_security(text):
+                    return native_count(text, rust_trie, self.model.byte_fallback, **native_kwargs)
+
+        return len(
+            self.encode_to_ids(
+                text,
+                allowed_special=allowed_special,
+                disallowed_special_action=disallowed_special_action,
+                dropout_prob=dropout_prob,
+            )
+        )
+
     def sample_to_ids(
         self,
         text: str,
@@ -1110,6 +1162,56 @@ class CustomTokenizer:
                     texts,
                 )
             )
+
+    def count_tokens_batch(
+        self,
+        texts: Sequence[str],
+        allowed_special: Union[str, Set[str], List[str]] = "none",
+        disallowed_special_action: str = "escape",
+        num_workers: Optional[int] = None,
+        dropout_prob: float = 0.0,
+    ) -> List[int]:
+        """Counts tokens for a sequence of texts without allocating per-text token lists or IDs."""
+        _validate_dropout_prob(dropout_prob)
+        if not texts:
+            return []
+        texts = list(texts) if not isinstance(texts, (list, tuple)) else texts
+        if not texts:
+            return []
+        if num_workers is not None and num_workers < 1:
+            raise ValueError(f"num_workers must be >= 1 (or None), got {num_workers}")
+
+        if (
+            allowed_special == "none"
+            and disallowed_special_action == "escape"
+            and (num_workers is None or num_workers > 1)
+            and dropout_prob == 0.0
+        ):
+            native_counts = self._count_tokens_native_batch(texts)
+            if native_counts is not None:
+                return native_counts
+
+        if num_workers == 1:
+            return [
+                self.count_tokens(
+                    t,
+                    allowed_special=allowed_special,
+                    disallowed_special_action=disallowed_special_action,
+                    dropout_prob=dropout_prob,
+                )
+                for t in texts
+            ]
+
+        return [
+            len(ids)
+            for ids in self.encode_to_ids_batch(
+                texts,
+                allowed_special=allowed_special,
+                disallowed_special_action=disallowed_special_action,
+                num_workers=num_workers,
+                dropout_prob=dropout_prob,
+            )
+        ]
 
     def encode_with_offsets_batch(
         self,
