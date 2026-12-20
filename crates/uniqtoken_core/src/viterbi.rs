@@ -616,6 +616,187 @@ fn decode_compact(
 }
 
 #[cfg(feature = "python")]
+#[inline]
+fn viterbi_count_ascii_with_bufs(
+    bytes: &[u8],
+    trie: &RustPrefixTrie,
+    byte_fallback: bool,
+    best_score: &mut [f64],
+    best_count: &mut [usize],
+) -> Result<usize, String> {
+    let n = bytes.len();
+    best_score[0] = 0.0;
+    best_count[0] = 0;
+
+    for i in 0..n {
+        let prev_score = best_score[i];
+        if prev_score == f64::NEG_INFINITY {
+            continue;
+        }
+        let prev_count = best_count[i];
+        let matches = trie.visit_prefix_ascii(bytes, i, |_token, _token_id, log_p, char_len| {
+            let end = i + char_len;
+            if end <= n {
+                let score = prev_score + log_p;
+                if score > best_score[end] {
+                    best_score[end] = score;
+                    best_count[end] = prev_count + 1;
+                }
+            }
+        });
+        if matches == 0 && byte_fallback {
+            let log_p = trie.byte_fallback_log_p(bytes[i]);
+            let score = prev_score + log_p;
+            let end = i + 1;
+            if score > best_score[end] {
+                best_score[end] = score;
+                best_count[end] = prev_count + 1;
+            }
+        }
+    }
+
+    if best_score[n] == f64::NEG_INFINITY {
+        return Err(format!(
+            "lattice disconnected at character index {n}; enable byte fallback or provide complete vocabulary coverage"
+        ));
+    }
+    Ok(best_count[n])
+}
+
+#[cfg(feature = "python")]
+#[inline]
+fn viterbi_count_chars_with_bufs(
+    chars: &[char],
+    trie: &RustPrefixTrie,
+    byte_fallback: bool,
+    best_score: &mut [f64],
+    best_count: &mut [usize],
+) -> Result<usize, String> {
+    let n = chars.len();
+    best_score[0] = 0.0;
+    best_count[0] = 0;
+
+    for i in 0..n {
+        let prev_score = best_score[i];
+        if prev_score == f64::NEG_INFINITY {
+            continue;
+        }
+        let prev_count = best_count[i];
+        let matches = trie.visit_prefix_chars(chars, i, |_token, _token_id, log_p, char_len| {
+            let end = i + char_len;
+            if end <= n {
+                let score = prev_score + log_p;
+                if score > best_score[end] {
+                    best_score[end] = score;
+                    best_count[end] = prev_count + 1;
+                }
+            }
+        });
+        if matches == 0 && byte_fallback {
+            let mut encoded_buf = [0_u8; 4];
+            let utf8 = chars[i].encode_utf8(&mut encoded_buf).as_bytes();
+            let mut edge_log_p = 0.0;
+            for &b in utf8 {
+                edge_log_p += trie.byte_fallback_log_p(b);
+            }
+            let score = prev_score + edge_log_p;
+            let end = i + 1;
+            if score > best_score[end] {
+                best_score[end] = score;
+                best_count[end] = prev_count + utf8.len();
+            }
+        }
+    }
+
+    if best_score[n] == f64::NEG_INFINITY {
+        return Err(format!(
+            "lattice disconnected at character index {n}; enable byte fallback or provide complete vocabulary coverage"
+        ));
+    }
+    Ok(best_count[n])
+}
+
+/// Allocation-free (for chunks <= 128 bytes) count-only Viterbi on ASCII bytes.
+#[cfg(feature = "python")]
+pub(crate) fn viterbi_count_ascii(
+    bytes: &[u8],
+    trie: &RustPrefixTrie,
+    byte_fallback: bool,
+) -> Result<usize, String> {
+    let n = bytes.len();
+    if n == 0 {
+        return Ok(0);
+    }
+    if n <= 128 {
+        let mut score_buf = [f64::NEG_INFINITY; 129];
+        let mut count_buf = [0usize; 129];
+        return viterbi_count_ascii_with_bufs(
+            bytes,
+            trie,
+            byte_fallback,
+            &mut score_buf[..=n],
+            &mut count_buf[..=n],
+        );
+    }
+    let mut best_score = vec![f64::NEG_INFINITY; n + 1];
+    let mut best_count = vec![0usize; n + 1];
+    viterbi_count_ascii_with_bufs(bytes, trie, byte_fallback, &mut best_score, &mut best_count)
+}
+
+/// Allocation-free (for chunks <= 128 chars) count-only Viterbi on Unicode chars.
+#[cfg(feature = "python")]
+pub(crate) fn viterbi_count_chars(
+    chars: &[char],
+    trie: &RustPrefixTrie,
+    byte_fallback: bool,
+) -> Result<usize, String> {
+    let n = chars.len();
+    if n == 0 {
+        return Ok(0);
+    }
+    if n <= 128 {
+        let mut score_buf = [f64::NEG_INFINITY; 129];
+        let mut count_buf = [0usize; 129];
+        return viterbi_count_chars_with_bufs(
+            chars,
+            trie,
+            byte_fallback,
+            &mut score_buf[..=n],
+            &mut count_buf[..=n],
+        );
+    }
+    let mut best_score = vec![f64::NEG_INFINITY; n + 1];
+    let mut best_count = vec![0usize; n + 1];
+    viterbi_count_chars_with_bufs(chars, trie, byte_fallback, &mut best_score, &mut best_count)
+}
+
+/// Count-only Viterbi wrapper dispatching between ASCII fast path and Unicode chars.
+#[cfg(feature = "python")]
+pub(crate) fn viterbi_count(
+    text: &str,
+    trie: &RustPrefixTrie,
+    byte_fallback: bool,
+) -> Result<usize, String> {
+    if text.is_empty() {
+        return Ok(0);
+    }
+    if text.is_ascii() {
+        return viterbi_count_ascii(text.as_bytes(), trie, byte_fallback);
+    }
+    if text.len() <= 128 {
+        let mut char_buf = ['\0'; 128];
+        let mut len = 0usize;
+        for ch in text.chars() {
+            char_buf[len] = ch;
+            len += 1;
+        }
+        return viterbi_count_chars(&char_buf[..len], trie, byte_fallback);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    viterbi_count_chars(&chars, trie, byte_fallback)
+}
+
+#[cfg(feature = "python")]
 fn viterbi_ids_chars(
     chars: &[char],
     trie: &RustPrefixTrie,
@@ -1063,5 +1244,45 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn viterbi_count_matches_decode_across_edge_cases() {
+        let mut trie = RustPrefixTrie::new(None);
+        trie.insert("a", -1.0, Some(1)).unwrap();
+        trie.insert("aa", -2.0, Some(2)).unwrap(); // exact tie with "a"+"a" (-1 + -1 = -2); longest wins!
+        trie.insert("b", -1.0, Some(3)).unwrap();
+        trie.insert("▁", -0.5, Some(4)).unwrap();
+        trie.insert("<0xF0>", -3.5, Some(5)).unwrap();
+        trie.insert("<0x9F>", -3.5, Some(6)).unwrap();
+
+        let cases = [
+            "",
+            "a",
+            "aa",
+            "aaa",
+            "ababa",
+            "▁aa",
+            "▁a😀b",
+            "नमस्ते",
+            &"a".repeat(200),
+            &"▁😀".repeat(80),
+        ];
+
+        for text in cases {
+            let expected = decode_cached(text, &trie, true).unwrap().len();
+            let got = viterbi_count(text, &trie, true).unwrap();
+            assert_eq!(got, expected, "count mismatch for {:?}", text);
+            if text.is_ascii() {
+                assert_eq!(viterbi_count_ascii(text.as_bytes(), &trie, true).unwrap(), expected);
+            } else {
+                let chars: Vec<char> = text.chars().collect();
+                assert_eq!(viterbi_count_chars(&chars, &trie, true).unwrap(), expected);
+            }
+        }
+
+        // Disconnected lattice when byte_fallback is disabled
+        assert!(viterbi_count("z", &trie, false).is_err());
+        assert!(decode_cached("z", &trie, false).is_err());
     }
 }

@@ -7,7 +7,9 @@ use crate::normalizer::{nfkc_cow, normalize_inner};
 #[cfg(feature = "python")]
 use crate::trie::{CachedSegmentation, RustPrefixTrie};
 #[cfg(feature = "python")]
-use crate::viterbi::decode_cached;
+use crate::viterbi::{decode_cached, viterbi_count};
+#[cfg(feature = "python")]
+use std::borrow::Cow;
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 #[cfg(feature = "python")]
@@ -437,6 +439,52 @@ fn native_security_gate(text: &str) -> CoreResult<()> {
         return core_error("text contains control-token syntax after NFKC; use the Python pipeline");
     }
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg(feature = "python")]
+fn normalize_cow_fast<'a>(
+    text: &'a str,
+    space_char: char,
+    normalize_unicode: bool,
+    normalize_unicode_spaces: bool,
+    normalize_punctuation: bool,
+    lowercase: bool,
+    collapse_whitespaces: bool,
+    strip_whitespace: bool,
+) -> CoreResult<Cow<'a, str>> {
+    if text.is_ascii()
+        && !normalize_punctuation
+        && !lowercase
+        && !collapse_whitespaces
+        && !strip_whitespace
+        && (space_char as u32) >= 0x80
+        && !matches!(space_char, '\u{E000}' | '\u{E001}')
+    {
+        if !text.as_bytes().contains(&b' ') {
+            return Ok(Cow::Borrowed(text));
+        }
+        let mut out = String::with_capacity(text.len() + 8);
+        for &b in text.as_bytes() {
+            if b == b' ' {
+                out.push(space_char);
+            } else {
+                out.push(b as char);
+            }
+        }
+        return Ok(Cow::Owned(out));
+    }
+    normalize_inner(
+        text,
+        space_char,
+        normalize_unicode,
+        normalize_unicode_spaces,
+        normalize_punctuation,
+        lowercase,
+        collapse_whitespaces,
+        strip_whitespace,
+    )
+    .map(Cow::Owned)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -979,6 +1027,133 @@ pub fn rust_profile_native_batch<'py>(
     py.detach(|| borrowed.par_iter().map(run).collect())
 }
 
+#[allow(clippy::too_many_arguments)]
+#[cfg(feature = "python")]
+fn count_text_native_inner(
+    text: &str,
+    trie: &RustPrefixTrie,
+    byte_fallback: bool,
+    space_char: char,
+    normalize_unicode: bool,
+    normalize_unicode_spaces: bool,
+    normalize_punctuation: bool,
+    lowercase: bool,
+    collapse_whitespaces: bool,
+    strip_whitespace: bool,
+) -> CoreResult<usize> {
+    if text.is_empty() {
+        return Ok(0);
+    }
+    native_security_gate(text)?;
+    let normalized = normalize_cow_fast(
+        text,
+        space_char,
+        normalize_unicode,
+        normalize_unicode_spaces,
+        normalize_punctuation,
+        lowercase,
+        collapse_whitespaces,
+        strip_whitespace,
+    )?;
+    let mut total_tokens: usize = 0;
+    for_each_snapped_pretoken(normalized.as_ref(), |chunk| {
+        total_tokens += viterbi_count(chunk, trie, byte_fallback).map_err(CoreError)?;
+        Ok(())
+    })?;
+    Ok(total_tokens)
+}
+
+/// Fused single-text token count: normalize + pre-tokenize + allocation-free Viterbi count in ONE FFI call.
+#[cfg(feature = "python")]
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (text, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false))]
+pub fn rust_count_tokens(
+    text: &str,
+    trie: &RustPrefixTrie,
+    byte_fallback: bool,
+    space_char: char,
+    normalize_unicode: bool,
+    normalize_unicode_spaces: bool,
+    normalize_punctuation: bool,
+    lowercase: bool,
+    collapse_whitespaces: bool,
+    strip_whitespace: bool,
+) -> CoreResult<usize> {
+    count_text_native_inner(
+        text,
+        trie,
+        byte_fallback,
+        space_char,
+        normalize_unicode,
+        normalize_unicode_spaces,
+        normalize_punctuation,
+        lowercase,
+        collapse_whitespaces,
+        strip_whitespace,
+    )
+}
+
+/// Fused batch token count: zero-copy PyBackedStr borrow + Rayon across texts when len >= 2 and (len >= 32 or total_bytes >= 16384).
+#[cfg(feature = "python")]
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (texts, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false))]
+pub fn rust_count_tokens_batch<'py>(
+    py: Python<'py>,
+    texts: &Bound<'py, PyAny>,
+    trie: &RustPrefixTrie,
+    byte_fallback: bool,
+    space_char: char,
+    normalize_unicode: bool,
+    normalize_unicode_spaces: bool,
+    normalize_punctuation: bool,
+    lowercase: bool,
+    collapse_whitespaces: bool,
+    strip_whitespace: bool,
+) -> CoreResult<Vec<usize>> {
+    let borrowed = extract_borrowed_strings(texts)?;
+    let total_bytes: usize = borrowed.iter().map(|s| s.len()).sum();
+    if borrowed.len() >= 2 && (borrowed.len() >= 32 || total_bytes >= 16_384) {
+        return py.detach(|| {
+            borrowed
+                .par_iter()
+                .map(|text| {
+                    count_text_native_inner(
+                        text.as_ref(),
+                        trie,
+                        byte_fallback,
+                        space_char,
+                        normalize_unicode,
+                        normalize_unicode_spaces,
+                        normalize_punctuation,
+                        lowercase,
+                        collapse_whitespaces,
+                        strip_whitespace,
+                    )
+                })
+                .collect()
+        });
+    }
+    borrowed
+        .iter()
+        .map(|text| {
+            count_text_native_inner(
+                text.as_ref(),
+                trie,
+                byte_fallback,
+                space_char,
+                normalize_unicode,
+                normalize_unicode_spaces,
+                normalize_punctuation,
+                lowercase,
+                collapse_whitespaces,
+                strip_whitespace,
+            )
+        })
+        .collect()
+}
+
 #[cfg(all(test, feature = "python"))]
 mod tests {
     use super::*;
@@ -994,6 +1169,56 @@ mod tests {
         assert_eq!(iter.len(), 3);
         assert_eq!(iter.collect::<Vec<_>>(), vec!["!", "hello", "!"]);
         assert_eq!(NativeTokens(Vec::new()).iter().len(), 0);
+    }
+
+    #[test]
+    fn count_pipeline_matches_encode_ids_pipeline() {
+        let mut trie = RustPrefixTrie::new(Some(16));
+        let vocab = [
+            ("▁hello", -0.5, 0),
+            ("▁world", -0.6, 1),
+            ("hello", -0.7, 2),
+            ("▁", -1.2, 3),
+            ("a", -1.5, 4),
+            ("aa", -3.0, 5),
+            ("!", -1.1, 6),
+        ];
+        for (tok, lp, id) in vocab {
+            trie.insert(tok, lp, Some(id)).unwrap();
+        }
+        let samples = [
+            "",
+            "hello world!",
+            "hello\r\nworld   aa a!",
+            "नमस्ते दुनिया 😀 hello!",
+            "▁hello  world\t\n0x1234",
+            "ﬁancée naïve café",
+        ];
+        for s in samples {
+            let norm_a = normalize_inner(s, '\u{2581}', true, true, false, false, false, false).unwrap();
+            let norm_b = normalize_cow_fast(s, '\u{2581}', true, true, false, false, false, false).unwrap();
+            assert_eq!(norm_a, norm_b.as_ref());
+
+            let expected_chunks = snapped_pretokens(&norm_a);
+            let mut got_chunks = Vec::new();
+            for_each_snapped_pretoken(&norm_a, |c| {
+                got_chunks.push(c.to_string());
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(got_chunks, expected_chunks, "pretoken mismatch on {:?}", s);
+
+            let expected_len = encode_text_native_inner(
+                s, &trie, true, '\u{2581}', true, true, false, false, false, false,
+            )
+            .unwrap()
+            .len();
+            let got_count = count_text_native_inner(
+                s, &trie, true, '\u{2581}', true, true, false, false, false, false,
+            )
+            .unwrap();
+            assert_eq!(got_count, expected_len, "count mismatch on {:?}", s);
+        }
     }
 
     #[test]
