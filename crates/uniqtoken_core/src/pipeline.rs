@@ -3,7 +3,9 @@
 #[cfg(feature = "python")]
 use crate::error::{core_error, CoreError, CoreResult};
 #[cfg(feature = "python")]
-use crate::normalizer::{nfkc_cow, normalize_inner};
+use crate::normalizer::{
+    nfkc_cow, normalize_inner, normalize_with_alignment_inner, NormAlignment,
+};
 #[cfg(feature = "python")]
 use crate::trie::{CachedSegmentation, RustPrefixTrie};
 #[cfg(feature = "python")]
@@ -295,15 +297,23 @@ fn snap_spans_to_graphemes(text: &str, spans: &[(usize, usize)]) -> Vec<(usize, 
 }
 
 #[cfg(feature = "python")]
+pub(crate) fn for_each_snapped_pretoken_with_spans(
+    text: &str,
+    mut f: impl FnMut(usize, usize, &str) -> CoreResult<()>,
+) -> CoreResult<()> {
+    let spans = crate::pretokenizer::scan_pretoken_spans(text);
+    for (s, e) in snap_spans_to_graphemes(text, &spans) {
+        f(s, e, &text[s..e])?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "python")]
 pub(crate) fn for_each_snapped_pretoken(
     text: &str,
     mut f: impl FnMut(&str) -> CoreResult<()>,
 ) -> CoreResult<()> {
-    let spans = crate::pretokenizer::scan_pretoken_spans(text);
-    for (s, e) in snap_spans_to_graphemes(text, &spans) {
-        f(&text[s..e])?;
-    }
-    Ok(())
+    for_each_snapped_pretoken_with_spans(text, |_, _, chunk| f(chunk))
 }
 
 #[cfg(feature = "python")]
@@ -1154,6 +1164,196 @@ pub fn rust_count_tokens_batch<'py>(
         .collect()
 }
 
+/// Compact raw-offset token entry: `(token_text, token_id, raw_char_start, raw_char_end)`.
+#[cfg(feature = "python")]
+pub(crate) type NativeOffsetToken = (String, u32, usize, usize);
+
+#[allow(clippy::too_many_arguments)]
+#[cfg(feature = "python")]
+fn encode_text_native_with_offsets_inner(
+    text: &str,
+    trie: &RustPrefixTrie,
+    byte_fallback: bool,
+    space_char: char,
+    normalize_unicode: bool,
+    normalize_unicode_spaces: bool,
+    normalize_punctuation: bool,
+    lowercase: bool,
+    collapse_whitespaces: bool,
+    strip_whitespace: bool,
+) -> CoreResult<Vec<NativeOffsetToken>> {
+    native_security_gate(text)?;
+    let (normalized_cow, alignment) = normalize_with_alignment_inner(
+        text,
+        space_char,
+        normalize_unicode,
+        normalize_unicode_spaces,
+        normalize_punctuation,
+        lowercase,
+        collapse_whitespaces,
+        strip_whitespace,
+    )?;
+    if normalized_cow.is_empty() {
+        return Ok(Vec::new());
+    }
+    let normalized = normalized_cow.as_ref();
+    let is_ascii_norm = normalized.is_ascii();
+    let mut out: Vec<NativeOffsetToken> = Vec::new();
+    let mut cursor_byte: usize = 0;
+    let mut cursor_char: usize = 0;
+
+    for_each_snapped_pretoken_with_spans(normalized, |byte_start, _byte_end, chunk| {
+        let chunk_norm_start = if is_ascii_norm {
+            byte_start
+        } else {
+            if byte_start > cursor_byte {
+                cursor_char += normalized[cursor_byte..byte_start].chars().count();
+                cursor_byte = byte_start;
+            } else if byte_start < cursor_byte {
+                cursor_char = normalized[..byte_start].chars().count();
+                cursor_byte = byte_start;
+            }
+            cursor_char
+        };
+        let seg = decode_cached(chunk, trie, byte_fallback).map_err(CoreError)?;
+        for (token, token_id, local_start, local_end) in seg.iter() {
+            let id = token_id.ok_or_else(|| {
+                CoreError(format!(
+                    "rust_encode_text_native_with_offsets: decoded token {:?} has no integer ID",
+                    token
+                ))
+            })?;
+            let norm_start = chunk_norm_start + *local_start;
+            let norm_end = chunk_norm_start + *local_end;
+            let (raw_start, raw_end) = match &alignment {
+                NormAlignment::Identity(_) => (norm_start, norm_end),
+                NormAlignment::Spans(spans) => {
+                    let slice = spans.get(norm_start..norm_end).ok_or_else(|| {
+                        CoreError(format!(
+                            "rust_encode_text_native_with_offsets: normalized span {}..{} out of bounds (len {})",
+                            norm_start,
+                            norm_end,
+                            spans.len()
+                        ))
+                    })?;
+                    let first = slice.first().ok_or_else(|| {
+                        CoreError(format!(
+                            "rust_encode_text_native_with_offsets: empty span {}..{} for token {:?}",
+                            norm_start, norm_end, token
+                        ))
+                    })?;
+                    let mut r_start = first.0;
+                    let mut r_end = first.1;
+                    for &(s, e) in &slice[1..] {
+                        if s < r_start {
+                            r_start = s;
+                        }
+                        if e > r_end {
+                            r_end = e;
+                        }
+                    }
+                    (r_start, r_end)
+                }
+            };
+            out.push((token.clone(), id, raw_start, raw_end));
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// Fused single-text encode with raw-text character offsets in ONE FFI call.
+#[cfg(feature = "python")]
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (text, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false))]
+pub fn rust_encode_text_native_with_offsets(
+    text: &str,
+    trie: &RustPrefixTrie,
+    byte_fallback: bool,
+    space_char: char,
+    normalize_unicode: bool,
+    normalize_unicode_spaces: bool,
+    normalize_punctuation: bool,
+    lowercase: bool,
+    collapse_whitespaces: bool,
+    strip_whitespace: bool,
+) -> CoreResult<Vec<NativeOffsetToken>> {
+    encode_text_native_with_offsets_inner(
+        text,
+        trie,
+        byte_fallback,
+        space_char,
+        normalize_unicode,
+        normalize_unicode_spaces,
+        normalize_punctuation,
+        lowercase,
+        collapse_whitespaces,
+        strip_whitespace,
+    )
+}
+
+/// Fused batch encode with raw-text character offsets: zero-copy PyBackedStr borrow + Rayon
+/// across texts when len >= 2 and (len >= 32 or total_bytes >= 16_384).
+#[cfg(feature = "python")]
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (texts, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false))]
+pub fn rust_encode_text_native_with_offsets_batch<'py>(
+    py: Python<'py>,
+    texts: &Bound<'py, PyAny>,
+    trie: &RustPrefixTrie,
+    byte_fallback: bool,
+    space_char: char,
+    normalize_unicode: bool,
+    normalize_unicode_spaces: bool,
+    normalize_punctuation: bool,
+    lowercase: bool,
+    collapse_whitespaces: bool,
+    strip_whitespace: bool,
+) -> CoreResult<Vec<Vec<NativeOffsetToken>>> {
+    let borrowed = extract_borrowed_strings(texts)?;
+    let total_bytes: usize = borrowed.iter().map(|s| s.len()).sum();
+    if borrowed.len() >= 2 && (borrowed.len() >= 32 || total_bytes >= 16_384) {
+        return py.detach(|| {
+            borrowed
+                .par_iter()
+                .map(|text| {
+                    encode_text_native_with_offsets_inner(
+                        text.as_ref(),
+                        trie,
+                        byte_fallback,
+                        space_char,
+                        normalize_unicode,
+                        normalize_unicode_spaces,
+                        normalize_punctuation,
+                        lowercase,
+                        collapse_whitespaces,
+                        strip_whitespace,
+                    )
+                })
+                .collect()
+        });
+    }
+    borrowed
+        .iter()
+        .map(|text| {
+            encode_text_native_with_offsets_inner(
+                text.as_ref(),
+                trie,
+                byte_fallback,
+                space_char,
+                normalize_unicode,
+                normalize_unicode_spaces,
+                normalize_punctuation,
+                lowercase,
+                collapse_whitespaces,
+                strip_whitespace,
+            )
+        })
+        .collect()
+}
+
 #[cfg(all(test, feature = "python"))]
 mod tests {
     use super::*;
@@ -1276,5 +1476,66 @@ mod tests {
         let fam = "👨‍👩";
         let fam_spans = vec![(0, 4), (4, 7), (7, 11)];
         assert_eq!(snap_spans_to_graphemes(fam, &fam_spans), vec![(0, 11)]);
+    }
+
+    #[test]
+    fn offsets_pipeline_matches_normalization_and_byte_fallback() {
+        let mut trie = RustPrefixTrie::new(Some(16));
+        for b in 0..=255u8 {
+            trie.insert(&format!("<0x{b:02X}>"), -10.0, Some(b as u32)).unwrap();
+        }
+        let vocab = [
+            ("Caf", -0.5, 256),
+            ("\u{00E9}", -0.5, 257),
+            ("\u{2581}", -0.5, 258),
+            ("fi", -0.5, 259),
+            ("hello", -0.5, 260),
+            ("\u{2581}world", -0.5, 261),
+        ];
+        for (tok, lp, id) in vocab {
+            trie.insert(tok, lp, Some(id)).unwrap();
+        }
+
+        // ASCII identity spans
+        let ascii = encode_text_native_with_offsets_inner(
+            "hello world", &trie, true, '\u{2581}', true, true, false, false, false, false,
+        )
+        .unwrap();
+        assert_eq!(
+            ascii,
+            vec![("hello".to_owned(), 260, 0, 5), ("\u{2581}world".to_owned(), 261, 5, 11)]
+        );
+
+        // Combining mark composition + multi-byte emoji falling back to 4 UTF-8 bytes
+        let text = "Cafe\u{0301} 😀";
+        let offsets = encode_text_native_with_offsets_inner(
+            text, &trie, true, '\u{2581}', true, true, false, false, false, false,
+        )
+        .unwrap();
+        assert_eq!(
+            offsets,
+            vec![
+                ("Caf".to_owned(), 256, 0, 3),
+                ("\u{00E9}".to_owned(), 257, 3, 5),
+                ("\u{2581}".to_owned(), 258, 5, 6),
+                ("<0xF0>".to_owned(), 0xF0, 6, 7),
+                ("<0x9F>".to_owned(), 0x9F, 6, 7),
+                ("<0x98>".to_owned(), 0x98, 6, 7),
+                ("<0x80>".to_owned(), 0x80, 6, 7),
+            ]
+        );
+
+        // Ligature expansion: "ﬁ" -> "fi" spanning raw (0, 1).
+        let lig = encode_text_native_with_offsets_inner(
+            "\u{FB01}", &trie, true, '\u{2581}', true, true, false, false, false, false,
+        )
+        .unwrap();
+        assert_eq!(lig, vec![("fi".to_owned(), 259, 0, 1)]);
+
+        // Security gate rejects control-token syntax even after NFKC
+        assert!(encode_text_native_with_offsets_inner(
+            "＜｜unk｜＞", &trie, true, '\u{2581}', true, true, false, false, false, false,
+        )
+        .is_err());
     }
 }
