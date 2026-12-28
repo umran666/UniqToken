@@ -99,7 +99,7 @@ jobs:
       - name: Test native scanner against the Python reference
         run: |
           python -c "from uniqtoken.tokenizer import _native_core; assert hasattr(_native_core, 'rust_encode_text_native')"
-          python -m pytest -q tests/test_native_pipeline.py
+          python -m pytest -q tests/test_native_pipeline.py tests/test_native_offsets.py
 
       - name: Run Full Test Suite (Unit & Property Fuzzing)
         run: |
