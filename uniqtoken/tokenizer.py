@@ -304,6 +304,22 @@ class CustomTokenizer:
             return None
         return native_count_batch(texts, rust_trie, self.model.byte_fallback, **kwargs)
 
+    def _encode_offsets_native_batch(self, texts: Sequence[str]) -> Optional[List[List[Token]]]:
+        """Batch-encode with raw offsets via fused native pipeline (one FFI, Rayon across texts)."""
+        kwargs = self._native_pipeline_kwargs()
+        if kwargs is None:
+            return None
+        native_offsets_batch = native_function(_native_core, "rust_encode_text_native_with_offsets_batch")
+        if native_offsets_batch is None:
+            return None
+        rust_trie = self.model._get_rust_trie()
+        if rust_trie is None:
+            return None
+        if any(self._requires_python_security(text) for text in texts):
+            return None
+        raw_batch = native_offsets_batch(texts, rust_trie, self.model.byte_fallback, **kwargs)
+        return [[Token(t, t_id, (start, end)) for t, t_id, start, end in row] for row in raw_batch]
+
     def _apply_cross_word_merges(self, tokens: List[str], dropout_prob: float = 0.0) -> List[str]:
         """Greedily fuses adjacent tokens until no SuperBPE merge remains.
 
@@ -1006,6 +1022,20 @@ class CustomTokenizer:
         if not text:
             return []
 
+        native_kwargs = self._native_pipeline_kwargs()
+        if (
+            native_kwargs is not None
+            and dropout_prob == 0.0
+            and allowed_special == "none"
+            and disallowed_special_action == "escape"
+        ):
+            native_offsets = native_function(_native_core, "rust_encode_text_native_with_offsets")
+            if native_offsets is not None:
+                rust_trie = self.model._get_rust_trie()
+                if rust_trie is not None and not self._requires_python_security(text):
+                    raw_tokens = native_offsets(text, rust_trie, self.model.byte_fallback, **native_kwargs)
+                    return [Token(t, t_id, (start, end)) for t, t_id, start, end in raw_tokens]
+
         prepared_text, prepared_alignment = self._prepare_text_with_alignment(
             text,
             allowed_special=allowed_special,
@@ -1232,8 +1262,21 @@ class CustomTokenizer:
         if not texts:
             return []
         texts = list(texts) if not isinstance(texts, (list, tuple)) else texts
+        if not texts:
+            return []
         if num_workers is not None and num_workers < 1:
             raise ValueError(f"num_workers must be >= 1 (or None), got {num_workers}")
+
+        if (
+            allowed_special == "none"
+            and disallowed_special_action == "escape"
+            and (num_workers is None or num_workers > 1)
+            and dropout_prob == 0.0
+        ):
+            native_offsets = self._encode_offsets_native_batch(texts)
+            if native_offsets is not None:
+                return native_offsets
+
         if len(texts) <= 64 or num_workers == 1:
             return [
                 self.encode_with_offsets(
