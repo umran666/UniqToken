@@ -208,6 +208,47 @@ class CustomTokenizerTests(unittest.TestCase):
         parallel_rows = [ids[:1], ids] * 33  # 66 rows > 64 serial threshold
         self.assertEqual(tok.decode_batch(parallel_rows, num_workers=2), ["\ufffd", "\u20ac"] * 33)
 
+    def test_decode_tokens_preserves_unknown_fallback_when_id_zero_is_absent(self):
+        absent_zero_model = UnigramModel(
+            vocab={"known": 0.0, "<0xE2>": -1.0},
+            token_to_id={"known": 7, "<0xE2>": 8},
+            id_to_token={7: "known", 8: "<0xE2>"},
+            special_tokens=[],
+            byte_fallback=False,
+        )
+        absent_zero_tok = CustomTokenizer(
+            normalizer=Normalizer(normalize_unicode=False),
+            pre_tokenizer=RegexPreTokenizer(),
+            model=absent_zero_model,
+        )
+        self.assertEqual(absent_zero_tok.decode_tokens(["missing"]), absent_zero_model.unk_token)
+        self.assertEqual(absent_zero_tok.decode_tokens(["missing"], strict=False), absent_zero_model.unk_token)
+        self.assertEqual(
+            absent_zero_tok.decode_tokens(["known", "missing"]),
+            f"known{absent_zero_model.unk_token}",
+        )
+        with self.assertRaises(UnicodeDecodeError):
+            absent_zero_tok.decode_tokens(["<0xE2>", "missing"])
+        self.assertEqual(
+            absent_zero_tok.decode_tokens(["<0xE2>", "missing"], strict=False),
+            f"\ufffd{absent_zero_model.unk_token}",
+        )
+
+        present_zero_model = UnigramModel(
+            vocab={"known": 0.0},
+            token_to_id={"known": 0},
+            id_to_token={0: "known"},
+            special_tokens=[],
+            byte_fallback=False,
+        )
+        present_zero_tok = CustomTokenizer(
+            normalizer=Normalizer(normalize_unicode=False),
+            pre_tokenizer=RegexPreTokenizer(),
+            model=present_zero_model,
+        )
+        self.assertEqual(present_zero_tok.decode_tokens(["missing"]), "known")
+        self.assertEqual(present_zero_tok.decode_tokens(["missing"], strict=False), "known")
+
 
 class LatticeTests(unittest.TestCase):
     def test_rejects_invalid_sampling_temperature(self):
