@@ -45,19 +45,20 @@
 Add to `ByteFallbackTests`:
 
 ```python
-    def test_decode_tokens_lenient_replaces_truncated_and_invalid_utf8(self):
-        self.assertEqual(ByteFallbackEngine.decode_tokens(["<0xE2>"], strict=False), "\ufffd")
-        self.assertEqual(ByteFallbackEngine.decode_tokens(["<0xE2>", "<0x82>"], strict=False), "\ufffd")
-        self.assertEqual(ByteFallbackEngine.decode_tokens(["<0xe2>", "ok"], strict=False), "\ufffdok")
-        self.assertEqual(
-            ByteFallbackEngine.decode_tokens(["<0xE2>", "<0x82>", "<0xAC>", "<0xE2>"], strict=False),
-            "\u20ac\ufffd",
-        )
+def test_decode_tokens_lenient_replaces_truncated_and_invalid_utf8(self):
+    self.assertEqual(ByteFallbackEngine.decode_tokens(["<0xE2>"], strict=False), "\ufffd")
+    self.assertEqual(ByteFallbackEngine.decode_tokens(["<0xE2>", "<0x82>"], strict=False), "\ufffd")
+    self.assertEqual(ByteFallbackEngine.decode_tokens(["<0xe2>", "ok"], strict=False), "\ufffdok")
+    self.assertEqual(
+        ByteFallbackEngine.decode_tokens(["<0xE2>", "<0x82>", "<0xAC>", "<0xE2>"], strict=False),
+        "\u20ac\ufffd",
+    )
 
-    def test_decode_tokens_strict_rejects_truncated_and_midstream_invalid_utf8(self):
-        for seq in (["<0xE2>"], ["<0xE2>", "<0x82>"], ["<0xe2>", "ok"]):
-            with self.subTest(seq=seq), self.assertRaises(UnicodeDecodeError):
-                ByteFallbackEngine.decode_tokens(seq, strict=True)
+
+def test_decode_tokens_strict_rejects_truncated_and_midstream_invalid_utf8(self):
+    for seq in (["<0xE2>"], ["<0xE2>", "<0x82>"], ["<0xe2>", "ok"]):
+        with self.subTest(seq=seq), self.assertRaises(UnicodeDecodeError):
+            ByteFallbackEngine.decode_tokens(seq, strict=True)
 ```
 
 - [ ] **Step 2: Run targeted tests to confirm RED**
