@@ -628,6 +628,13 @@ class UnigramModel:
         return [self.token_to_id[t] for t in tokens]
 
     def decode(self, token_ids: List[int], space_char: str = "\u2581", strict: bool = False) -> str:
+        """Decodes integer token IDs back to a human-readable string.
+
+        strict=False (default, lenient): unknown IDs map to unk_token and
+        truncated or invalid UTF-8 byte-fallback sequences use replacement chars.
+        strict=True: raises ValueError naming the first invalid ID and
+        UnicodeDecodeError on truncated or invalid UTF-8 byte-fallback sequences.
+        """
         id_to_token = self.id_to_token
         unk = self.unk_token
         if strict:
@@ -639,7 +646,7 @@ class UnigramModel:
                 tokens.append(tok)
         else:
             tokens = [id_to_token.get(i, unk) for i in token_ids]
-        return ByteFallbackEngine.decode_tokens(tokens, space_char=space_char)
+        return ByteFallbackEngine.decode_tokens(tokens, space_char=space_char, strict=strict)
 
 
 class UnigramTrainer:

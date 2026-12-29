@@ -82,6 +82,20 @@ class ByteFallbackTests(unittest.TestCase):
     def test_subwords_still_decode_metaspace(self):
         self.assertEqual(ByteFallbackEngine.decode_tokens(["hello\u2581world"]), "hello world")
 
+    def test_decode_tokens_lenient_replaces_truncated_and_invalid_utf8(self):
+        self.assertEqual(ByteFallbackEngine.decode_tokens(["<0xE2>"], strict=False), "\ufffd")
+        self.assertEqual(ByteFallbackEngine.decode_tokens(["<0xE2>", "<0x82>"], strict=False), "\ufffd")
+        self.assertEqual(ByteFallbackEngine.decode_tokens(["<0xe2>", "ok"], strict=False), "\ufffdok")
+        self.assertEqual(
+            ByteFallbackEngine.decode_tokens(["<0xE2>", "<0x82>", "<0xAC>", "<0xE2>"], strict=False),
+            "\u20ac\ufffd",
+        )
+
+    def test_decode_tokens_strict_rejects_truncated_and_midstream_invalid_utf8(self):
+        for seq in (["<0xE2>"], ["<0xE2>", "<0x82>"], ["<0xe2>", "ok"]):
+            with self.subTest(seq=seq), self.assertRaises(UnicodeDecodeError):
+                ByteFallbackEngine.decode_tokens(seq, strict=True)
+
 
 class CustomTokenizerTests(unittest.TestCase):
     def setUp(self):
@@ -170,6 +184,29 @@ class CustomTokenizerTests(unittest.TestCase):
         if hasattr(self.model, "_rust_trie") and self.model._rust_trie is not None:
             self.model._rust_trie.clear_seg_cache()
             self.assertEqual(self.model._rust_trie.seg_cache_len(), 0)
+
+    def test_unigram_and_custom_tokenizer_decode_strict_byte_fallback(self):
+        tok = CustomTokenizer.train_from_corpus(
+            ["hello world 123, price 1,000"] * 20,
+            target_vocab_size=500,
+            special_tokens=["<|pad|>", "<|unk|>", "<|bos|>", "<|eos|>"],
+            byte_fallback=True,
+        )
+        ids = tok.encode_to_ids("\u20ac")
+        self.assertEqual(tok.decode(ids), "\u20ac")
+        self.assertEqual(tok.decode(ids[:1]), "\ufffd")
+        self.assertEqual(tok.decode(ids[:1], strict=False), "\ufffd")
+        self.assertEqual(tok.model.decode(ids[:1], strict=False), "\ufffd")
+        with self.assertRaises(UnicodeDecodeError):
+            tok.decode(ids[:1], strict=True)
+        with self.assertRaises(UnicodeDecodeError):
+            tok.model.decode(ids[:1], strict=True)
+        with self.assertRaises(UnicodeDecodeError):
+            tok.decode_tokens(["<0xE2>"])
+        self.assertEqual(tok.decode_tokens(["<0xE2>"], strict=False), "\ufffd")
+        self.assertEqual(tok.decode_batch([ids[:1], ids]), ["\ufffd", "\u20ac"])
+        parallel_rows = [ids[:1], ids] * 33  # 66 rows > 64 serial threshold
+        self.assertEqual(tok.decode_batch(parallel_rows, num_workers=2), ["\ufffd", "\u20ac"] * 33)
 
 
 class LatticeTests(unittest.TestCase):
@@ -590,6 +627,16 @@ class BPETests(unittest.TestCase):
         self.assertIn(("a", "b"), model.merges)
         self.assertIn("ab", model.vocab)
         self.assertEqual(model.encode("ab"), ["ab"])
+
+    def test_bpe_decode_strict_controls_truncated_byte_fallback(self):
+        trainer = BPETrainer(num_merges=5, byte_fallback=True)
+        bpe_model = trainer.train(["hello", "world"])
+        ids = bpe_model.encode_to_ids("\u20ac")
+        self.assertEqual(bpe_model.decode(ids), "\u20ac")
+        self.assertEqual(bpe_model.decode(ids[:1], strict=False), "\ufffd")
+        self.assertEqual(bpe_model.decode(ids[:1]), "\ufffd")
+        with self.assertRaises(UnicodeDecodeError):
+            bpe_model.decode(ids[:1], strict=True)
 
 
 class DecodeBatchTests(unittest.TestCase):

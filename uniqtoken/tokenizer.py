@@ -1352,11 +1352,17 @@ class CustomTokenizer:
             decoded = IndentationCompressor.decompress_indents(decoded)
         return self.normalizer.restore_escaped_metaspace(decoded)
 
-    def decode_tokens(self, tokens: Sequence[str]) -> str:
-        """Decodes a list of token strings directly back to the original text string."""
+    def decode_tokens(self, tokens: Sequence[str], *, strict: bool = True) -> str:
+        """Decodes a list of token strings directly back to the original text string.
+
+        strict=True (default): raises UnicodeDecodeError on truncated or invalid
+        UTF-8 byte-fallback sequences.
+        strict=False: replaces truncated or invalid UTF-8 byte-fallback sequences
+        with U+FFFD. Unknown token string handling follows the existing lookup.
+        """
         unk_id = self.model.token_to_id.get(self.model.unk_token, 0)
         token_ids = [self.model.token_to_id.get(t, unk_id) for t in tokens]
-        return self.decode(token_ids)
+        return self.decode(token_ids, strict=strict)
 
     def decode_batch(
         self,
