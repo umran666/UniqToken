@@ -73,14 +73,16 @@ class ByteFallbackEngine:
         return [byte_to_tok[b] for b in raw_bytes]
 
     @classmethod
-    def decode_tokens(cls, tokens: List[str], space_char: str = "\u2581") -> str:
+    def decode_tokens(cls, tokens: List[str], space_char: str = "\u2581", *, strict: bool = True) -> str:
         """
         Reconstructs a human-readable string from a stream of subwords and byte fallback tokens.
         Accumulates adjacent byte tokens and decodes them as UTF-8 sequences.
-        Invalid byte sequences raise UnicodeDecodeError rather than silently
-        replacing data. Metaspace conversion applies only to learned subwords,
+        When strict=True (default), invalid or truncated byte sequences raise
+        UnicodeDecodeError; when strict=False, they are decoded with
+        errors="replace". Metaspace conversion applies only to learned subwords,
         never to text reconstructed from byte fallback tokens.
         """
+        decode_errors = "strict" if strict else "replace"
         output_segments: List[str] = []
         byte_buffer = bytearray()
         token_to_val = BYTE_TOKEN_TO_VAL
@@ -90,7 +92,7 @@ class ByteFallbackEngine:
                 byte_buffer.append(token_to_val[tok])
             else:
                 if byte_buffer:
-                    output_segments.append(byte_buffer.decode("utf-8"))
+                    output_segments.append(byte_buffer.decode("utf-8", errors=decode_errors))
                     byte_buffer.clear()
                 if space_char in tok:
                     output_segments.append(tok.replace(space_char, " "))
@@ -98,6 +100,6 @@ class ByteFallbackEngine:
                     output_segments.append(tok)
 
         if byte_buffer:
-            output_segments.append(byte_buffer.decode("utf-8"))
+            output_segments.append(byte_buffer.decode("utf-8", errors=decode_errors))
 
         return "".join(output_segments)

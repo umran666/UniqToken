@@ -193,8 +193,10 @@ class BPEModel:
         """
         Decodes integer token IDs back to a human-readable string.
 
-        strict=False (default, lenient): unknown IDs are skipped silently.
-        strict=True: raises ValueError naming the first invalid ID.
+        strict=False (default, lenient): unknown IDs are skipped silently and
+        truncated/invalid UTF-8 byte-fallback sequences use replacement chars.
+        strict=True: raises ValueError naming the first invalid ID and
+        UnicodeDecodeError on truncated/invalid UTF-8 byte-fallback sequences.
         """
         tokens: List[str] = []
         for t in token_ids:
@@ -204,7 +206,7 @@ class BPEModel:
                     raise ValueError(f"token id {t} is not in the model vocabulary")
                 continue  # lenient: unknown IDs contribute nothing
             tokens.append(tok)
-        return ByteFallbackEngine.decode_tokens(tokens, space_char=space_char)
+        return ByteFallbackEngine.decode_tokens(tokens, space_char=space_char, strict=strict)
 
     def memory_footprint(self) -> Dict[str, Any]:
         """Returns detailed memory footprint metrics of the BPE model structures."""

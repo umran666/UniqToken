@@ -1352,11 +1352,35 @@ class CustomTokenizer:
             decoded = IndentationCompressor.decompress_indents(decoded)
         return self.normalizer.restore_escaped_metaspace(decoded)
 
-    def decode_tokens(self, tokens: Sequence[str]) -> str:
-        """Decodes a list of token strings directly back to the original text string."""
+    def decode_tokens(self, tokens: Sequence[str], *, strict: bool = True) -> str:
+        """Decodes a list of token strings directly back to the original text string.
+
+        strict=True (default): raises UnicodeDecodeError on truncated or invalid
+        UTF-8 byte-fallback sequences.
+        strict=False: replaces truncated or invalid UTF-8 byte-fallback sequences
+        with U+FFFD. Unknown token string handling preserves the previous
+        fallback behavior when the fallback ID is absent from the vocabulary.
+        """
         unk_id = self.model.token_to_id.get(self.model.unk_token, 0)
         token_ids = [self.model.token_to_id.get(t, unk_id) for t in tokens]
-        return self.decode(token_ids)
+        if strict and unk_id not in self.model.id_to_token:
+            resolved_tokens: List[str] = []
+            for token_id in token_ids:
+                tok = self.model.id_to_token.get(token_id)
+                if tok is None:
+                    if isinstance(self.model, UnigramModel):
+                        resolved_tokens.append(self.model.unk_token)
+                    continue
+                resolved_tokens.append(tok)
+            decoded = ByteFallbackEngine.decode_tokens(
+                resolved_tokens,
+                space_char=self.normalizer.space_char,
+                strict=True,
+            )
+            if self._indent_compression_enabled:
+                decoded = IndentationCompressor.decompress_indents(decoded)
+            return self.normalizer.restore_escaped_metaspace(decoded)
+        return self.decode(token_ids, strict=strict)
 
     def decode_batch(
         self,
