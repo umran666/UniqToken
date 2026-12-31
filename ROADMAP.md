@@ -95,4 +95,4 @@ Contributors and maintainers can pick up tasks from the structured queue below. 
 1. **Pick an issue from Stages 1–4 first**: These form the foundational substrate.
 2. **Read the Acceptance Criteria**: Each issue specifies exact verification criteria and tests.
 3. **Submit a Draft PR**: Tag the corresponding issue number (e.g. Fixes #41).
-4. **Pass the CI Matrix**: All PRs must pass the nine Python cells (3.10–3.12 across Ubuntu, macOS, and Windows) plus the Rust and native-wheel jobs, with no Clippy or Ruff failures.
+4. **Pass the CI Matrix**: All PRs must pass the twelve Python cells (3.11–3.14 across Ubuntu, macOS, and Windows) plus the Rust and native-wheel jobs, with no Clippy or Ruff failures.

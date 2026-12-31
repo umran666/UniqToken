@@ -241,8 +241,8 @@ class DocumentationClaimTests(unittest.TestCase):
         self.assertIn("Python character-index offsets", readme)
         self.assertNotIn("exact byte range", readme)
         self.assertNotIn('``"tf"``', readme)
-        self.assertIn("9-cell matrix", readme)
-        self.assertNotIn("12-cell matrix", readme)
+        self.assertIn("12-cell matrix", readme)
+        self.assertNotIn("9-cell matrix", readme)
         self.assertNotIn("target `py39`", readme)
         self.assertIn("above the maximum existing ID", readme)
         self.assertNotIn("id = len(old_vocab) + i", readme)
@@ -289,6 +289,10 @@ class DocumentationClaimTests(unittest.TestCase):
         self.assertNotIn("Python 3.9", active_docs)
         self.assertNotIn("3.9-3.12", active_docs)
         self.assertNotIn("3.9–3.12", active_docs)
+        self.assertNotIn("Python 3.10 or later", active_docs)
+        self.assertNotIn("Python 3.10+", active_docs)
+        self.assertNotIn("3.10-3.12", active_docs)
+        self.assertNotIn("3.10–3.12", active_docs)
         self.assertNotIn("pip install -r requirements.txt", active_docs)
 
 
