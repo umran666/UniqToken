@@ -7,7 +7,7 @@ Thank you for your interest in contributing to **UniqToken**. It is a Python tok
 ## Quickstart Development Setup
 
 ### 1. Prerequisites
-- Python 3.10+ (`python --version`)
+- Python 3.11+ (`python --version`)
 - A current stable Rust toolchain (`cargo --version`)
 - `maturin` (for native PyO3 wheel compilation)
 

@@ -20,7 +20,7 @@ Implemented in v1.0.0:
 
 ## Installation
 
-Requires **Python 3.10 or later**. The configured Python CI matrix covers 3.10, 3.11, and 3.12.
+Requires **Python 3.11 or later**. The configured Python CI matrix covers 3.11, 3.12, 3.13, and 3.14.
 
 ```bash
 python -m pip install uniqtoken-core==1.0.0
@@ -177,7 +177,7 @@ The project makes no universal token-efficiency, language-quality, or API-cost r
 
 ## Development
 
-A source checkout requires Python 3.10+, a stable Rust toolchain, and a working platform linker. The following installs the checked-out branch, which can differ from the published release.
+A source checkout requires Python 3.11+, a stable Rust toolchain, and a working platform linker. The following installs the checked-out branch, which can differ from the published release.
 
 ```bash
 git clone https://github.com/umran666/UniqToken.git
@@ -204,7 +204,7 @@ python -m pip install "maturin>=1.15,<2.0"
 maturin build --release --locked --out dist
 ```
 
-The [CI workflow](.github/workflows/ci.yml) configures a **9-cell matrix** across Ubuntu, macOS, Windows, and Python 3.10-3.12, plus Rust checks, native-wheel verification, source-distribution builds, and tag-triggered PyPI publishing. Push triggers are restricted to the branch/tag patterns in the workflow; pull requests target `main` or `master`. This describes the configuration, not a claim that every current check is green.
+The [CI workflow](.github/workflows/ci.yml) configures a **12-cell matrix** across Ubuntu, macOS, Windows, and Python 3.11-3.14, plus Rust checks, native-wheel verification, source-distribution builds, and tag-triggered PyPI publishing. Push triggers are restricted to the branch/tag patterns in the workflow; pull requests target `main` or `master`. This describes the configuration, not a claim that every current check is green.
 
 Repository layout:
 

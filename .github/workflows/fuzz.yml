@@ -38,7 +38,7 @@ jobs:
       - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip wheel "maturin>=1.15,<2.0"
-          python -m pip install ruff==0.16.8 mypy==1.19.1 pytest coverage regex tokenizers transformers==4.57.6 sentencepiece tiktoken jinja2 hypothesis
+          python -m pip install ruff==0.16.8 mypy==1.19.1 pytest coverage regex tokenizers transformers==5.25.0 sentencepiece tiktoken jinja2 hypothesis
 
       - name: Build & Install Combined Distribution
         run: |
