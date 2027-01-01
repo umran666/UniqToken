@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import random
 import unicodedata
 import warnings
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
@@ -113,6 +115,10 @@ class CustomTokenizer:
         self.chat_template: Optional[str] = chat_template
 
         self._merge_table_cache: Optional[object] = None
+        self._rust_merge_table_cache: Optional[Any] = None
+        self._rust_merge_table_bad_ids: bool = False
+        self._rust_merge_table_missing_warned_ref: Optional[weakref.ReferenceType[Any]] = None
+        self._rust_merge_table_missing_warned_id: Optional[int] = None
         self._merge_engine_arg: Optional[Union[str, MergeEngine]] = None
         self._resolved_merge_engine: Optional[MergeEngine] = None
         self.set_merge_engine(merge_engine)
@@ -182,6 +188,8 @@ class CustomTokenizer:
             self._cross_word_set = None
             self._specials_pipe_form = None
             self._merge_table_cache = None
+            self._rust_merge_table_cache = None
+            self._rust_merge_table_bad_ids = False
             self.security.special_tokens = set(self.model.special_tokens)
             self._tokenizer_model_signature = signature
 
@@ -227,14 +235,58 @@ class CustomTokenizer:
             self._specials_pipe_form = all("<|" in tok for tok in self.model.special_tokens)
         return self._specials_pipe_form
 
+    def _warn_rust_merge_table_missing(self, core: Any) -> None:
+        warned_ref = self._rust_merge_table_missing_warned_ref
+        if warned_ref is not None and core is not None and warned_ref() is core:
+            return
+        if warned_ref is None and self._rust_merge_table_missing_warned_id == id(core):
+            return
+        logging.getLogger("uniqtoken.native").warning("RustMergeTable unavailable; using Python implementation")
+        try:
+            self._rust_merge_table_missing_warned_ref = weakref.ref(core)
+            self._rust_merge_table_missing_warned_id = None
+        except TypeError:
+            self._rust_merge_table_missing_warned_ref = None
+            self._rust_merge_table_missing_warned_id = id(core)
+
+    def _get_rust_merge_table(self) -> Optional[Any]:
+        """Lazily build and cache an immutable ``RustMergeTable`` for cross-word merges."""
+        cross = self._cross_word_tokens()
+        if not cross:
+            return None
+        core = _native_core
+        cls = getattr(core, "RustMergeTable", None)
+        if cls is None:
+            self._warn_rust_merge_table_missing(core)
+            return None
+        self._rust_merge_table_missing_warned_ref = None
+        self._rust_merge_table_missing_warned_id = None
+        if self._rust_merge_table_cache is not None and type(self._rust_merge_table_cache) is cls:
+            return self._rust_merge_table_cache
+        if self._rust_merge_table_bad_ids:
+            return None
+        entries: Dict[str, int] = {}
+        token_to_id = self.model.token_to_id
+        for tok in cross:
+            tid = token_to_id.get(tok)
+            if tid is None or isinstance(tid, bool) or not isinstance(tid, int) or tid < 0 or tid > 0xFFFF_FFFF:
+                self._rust_merge_table_bad_ids = True
+                return None
+            entries[tok] = tid
+        table = cls(entries)
+        self._rust_merge_table_cache = table
+        return table
+
     def _native_pipeline_kwargs(self) -> Optional[Dict[str, Any]]:
         """Kwargs for the fused native pipeline, or None when any configured
         stage would diverge from the native implementation.
 
         The native path replaces the Python SecurityShield/normalizer/
-        pre-tokenizer/Viterbi stages with one Rust call, so it is only taken
-        when every stage is provably equivalent:
-        - no indent compression, no SuperBPE cross-word merges
+        pre-tokenizer/Viterbi/cross-word-merge stages with one Rust call, so
+        it is only taken when every stage is provably equivalent:
+        - no indent compression
+        - deterministic supported SuperBPE cross-word merges via cached
+          ``RustMergeTable`` (disabled when an explicit ``merge_engine`` is set)
         - all special tokens contain ``<|`` (see _special_tokens_contain_pipe_marker)
         - normalizer config expressible by the native normalizer (no casefold)
         - pre-tokenizer config exactly matches the native regex
@@ -243,14 +295,22 @@ class CustomTokenizer:
         """
         if native_function(_native_core, "rust_encode_text_native") is None:
             return None
-        if self._indent_compression_enabled or self._cross_word_tokens():
+        if self._indent_compression_enabled:
             return None
         if not self._special_tokens_contain_pipe_marker():
             return None
         normalizer = self.normalizer
         if normalizer.casefold or not self.pre_tokenizer._native_pretok_parity:
             return None
-        return {
+        cross = self._cross_word_tokens()
+        merge_table: Optional[Any] = None
+        if cross:
+            if self._resolved_merge_engine is not None:
+                return None
+            merge_table = self._get_rust_merge_table()
+            if merge_table is None:
+                return None
+        kwargs: Dict[str, Any] = {
             "space_char": normalizer.space_char,
             "normalize_unicode": normalizer.normalize_unicode,
             "normalize_unicode_spaces": normalizer.normalize_unicode_spaces,
@@ -259,6 +319,9 @@ class CustomTokenizer:
             "collapse_whitespaces": normalizer.collapse_whitespaces,
             "strip_whitespace": normalizer.strip_whitespace,
         }
+        if merge_table is not None:
+            kwargs["merge_table"] = merge_table
+        return kwargs
 
     def _encode_tokens_native_batch(self, texts: Sequence[str]) -> Optional[List[List[str]]]:
         """Batch-encode via the fused native pipeline (one FFI, Rayon across
