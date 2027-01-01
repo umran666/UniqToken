@@ -223,7 +223,6 @@ impl RustMergeTable {
 
 #[cfg(feature = "python")]
 impl RustMergeTable {
-    #[allow(dead_code)]
     pub(crate) fn clone_inner(&self) -> Arc<ahash::AHashMap<String, u32>> {
         Arc::clone(&self.inner)
     }
