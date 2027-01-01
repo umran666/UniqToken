@@ -538,7 +538,11 @@ class TestSuperBpeNativePipeline(unittest.TestCase):
         big_id = 0x1_0000_0000
         tok_big = _make_tokenizer(override_ids={cross_key: big_id})
         batch = _make_batch(36)
-        with patch.object(tokenizer_mod, "_native_core", None), patch.object(unigram_mod, "uniqtoken_core", None):
+        with (
+            patch.object(tokenizer_mod, "_native_core", None),
+            patch.object(unigram_mod, "_HAS_UNIQTOKEN_CORE", False),
+            patch.object(unigram_mod, "uniqtoken_core", None),
+        ):
             exp_tokens = tok_big.encode("the quick")
             exp_ids = tok_big.encode_to_ids("the quick")
             exp_offsets = _snapshot(tok_big.encode_with_offsets("the quick"))
@@ -674,7 +678,11 @@ class TestSuperBpeNativePipeline(unittest.TestCase):
         # 5. Security-gate text ("<|") inside a >= 32 batch forces whole-batch Python bypass;
         # batch hooks must never fire, and the flagged row must not hit single-text hooks either.
         mixed_batch = ["the quick"] * 35 + ["the quick <|endoftext|>"]
-        with patch.object(tokenizer_mod, "_native_core", None), patch.object(unigram_mod, "uniqtoken_core", None):
+        with (
+            patch.object(tokenizer_mod, "_native_core", None),
+            patch.object(unigram_mod, "_HAS_UNIQTOKEN_CORE", False),
+            patch.object(unigram_mod, "uniqtoken_core", None),
+        ):
             clean_tokens = tok_std.encode("the quick")
             clean_ids = tok_std.encode_to_ids("the quick")
             clean_offsets = [
@@ -770,18 +778,14 @@ class TestSuperBpeNativePipeline(unittest.TestCase):
             [f"the{_SPACE}quick", f"{_SPACE}fox"],
         )
 
-        # Pin observed dict-subclass extraction behavior under pyo3 0.29 (verified in CI).
+        # Pin dict-subclass extraction under pyo3 0.29 (`&Bound<'_, PyDict>` accepts subclasses).
         class _DictSubclass(dict):
             pass
 
         sub = _DictSubclass({f"the{_SPACE}quick": 99})
-        try:
-            sub_table = table_cls(sub)
-        except TypeError:
-            pass
-        else:
-            self.assertEqual(sub_table.len(), 1)
-            self.assertFalse(sub_table.is_empty())
+        sub_table = table_cls(sub)
+        self.assertEqual(sub_table.len(), 1)
+        self.assertFalse(sub_table.is_empty())
 
     @unittest.skipUnless(HAS_RUST_MERGE_TABLE, SKIP_NATIVE_REASON)
     def test_direct_rust_none_leaf_id_fails_pre_merge_without_partial_output(self) -> None:

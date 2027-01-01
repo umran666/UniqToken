@@ -206,10 +206,21 @@ pub struct RustMergeTable {
 #[pymethods]
 impl RustMergeTable {
     #[new]
-    pub fn new(entries: HashMap<String, u32>) -> Self {
-        Self {
-            inner: Arc::new(entries.into_iter().collect()),
+    pub fn new(entries: &Bound<'_, pyo3::types::PyDict>) -> PyResult<Self> {
+        let mut map = ahash::AHashMap::with_capacity(entries.len());
+        for (k, v) in entries.iter() {
+            let key: String = k.extract()?;
+            if v.is_instance_of::<pyo3::types::PyBool>() {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "RustMergeTable token IDs must be int, not bool",
+                ));
+            }
+            let val: u32 = v.extract()?;
+            map.insert(key, val);
         }
+        Ok(Self {
+            inner: Arc::new(map),
+        })
     }
 
     pub fn len(&self) -> usize {
@@ -223,6 +234,13 @@ impl RustMergeTable {
 
 #[cfg(feature = "python")]
 impl RustMergeTable {
+    #[cfg(test)]
+    fn from_map(entries: HashMap<String, u32>) -> Self {
+        Self {
+            inner: Arc::new(entries.into_iter().collect()),
+        }
+    }
+
     pub(crate) fn clone_inner(&self) -> Arc<ahash::AHashMap<String, u32>> {
         Arc::clone(&self.inner)
     }
@@ -434,7 +452,7 @@ mod tests {
     #[cfg(feature = "python")]
     #[test]
     fn rust_merge_table_clone_inner_shares_arc_and_reports_len() {
-        let empty = RustMergeTable::new(HashMap::new());
+        let empty = RustMergeTable::from_map(HashMap::new());
         assert_eq!(empty.len(), 0);
         assert!(empty.is_empty());
 
@@ -442,7 +460,7 @@ mod tests {
         src.insert("ab".to_string(), 7u32);
         src.insert("中文".to_string(), u32::MAX);
         let mut src_copy = src.clone();
-        let table = RustMergeTable::new(src);
+        let table = RustMergeTable::from_map(src);
         src_copy.insert("cd".to_string(), 99u32);
         src_copy.insert("ab".to_string(), 123u32);
 
