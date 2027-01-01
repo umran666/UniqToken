@@ -144,7 +144,11 @@ def load_optional_tiktoken() -> Tuple[Optional[Any], Dict[str, Any]]:
         "encoding": "cl100k_base",
         "version": getattr(tiktoken, "__version__", "unknown"),
         "unsupported_modes": ["encode_with_offsets"],
-        "encode_note": "encode uses decode_single_token_bytes (byte-level BPE); count_tokens uses len(encode_ordinary).",
+        "encode_note": (
+            "batch uses encode_ordinary_batch(..., num_threads=1) (single-threaded, matching canonical_benchmark.py); "
+            "encode performs a per-token Python loop over decode_single_token_bytes returning bytes, not str; "
+            "count_tokens uses len(encode_ordinary)."
+        ),
     }
 
 
@@ -226,12 +230,12 @@ def _make_tiktoken_callable(
     else:
         if mode == "encode":
             return lambda e=enc, b=batch: [
-                [e.decode_single_token_bytes(tid) for tid in ids] for ids in e.encode_ordinary_batch(b)
+                [e.decode_single_token_bytes(tid) for tid in ids] for ids in e.encode_ordinary_batch(b, num_threads=1)
             ]
         if mode == "encode_to_ids":
-            return lambda e=enc, b=batch: e.encode_ordinary_batch(b)
+            return lambda e=enc, b=batch: e.encode_ordinary_batch(b, num_threads=1)
         if mode == "count_tokens":
-            return lambda e=enc, b=batch: [len(ids) for ids in e.encode_ordinary_batch(b)]
+            return lambda e=enc, b=batch: [len(ids) for ids in e.encode_ordinary_batch(b, num_threads=1)]
     raise ValueError(f"Unsupported mode: {mode!r}")
 
 
