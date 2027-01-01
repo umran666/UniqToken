@@ -47,7 +47,7 @@ torch = [
     "torch>=2.13.0"
 ]
 huggingface = [
-    "tokenizers>=0.22.0",
+    "tokenizers>=0.22.0,<1.0",
     "transformers>=5.10.4,<6.0.0",
     "huggingface_hub>=1.5.0"
 ]
@@ -59,7 +59,7 @@ test = [
     "torch==2.13.0",
     "pyarrow==23.0.1",
     "accelerate==1.15.0",
-    "tokenizers>=0.22.0",
+    "tokenizers>=0.22.0,<1.0",
     "transformers==5.10.4",
     "huggingface_hub>=1.5.0",
     "sentencepiece>=0.1.99",
@@ -83,7 +83,7 @@ bench = [
     "pyarrow>=23.0.1",
     "accelerate>=1.15.0",
     "sentencepiece>=0.1.99",
-    "tokenizers>=0.22.0",
+    "tokenizers>=0.22.0,<1.0",
     "transformers>=5.10.4,<6.0.0",
     "tiktoken>=0.7.0"
 ]
@@ -91,7 +91,7 @@ all = [
     "torch==2.13.0",
     "pyarrow==23.0.1",
     "accelerate==1.15.0",
-    "tokenizers>=0.22.0",
+    "tokenizers>=0.22.0,<1.0",
     "transformers>=5.10.4,<6.0.0",
     "huggingface_hub>=1.5.0",
     "sentencepiece>=0.1.99",
