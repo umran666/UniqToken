@@ -51,6 +51,7 @@ fn uniqtoken_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RustPrefixTrie>()?;
     m.add_class::<RustTokenizer>()?;
     m.add_class::<ViterbiSpan>()?;
+    m.add_class::<merge_engine::RustMergeTable>()?;
     m.add_function(wrap_pyfunction!(rust_viterbi_decode, m)?)?;
     m.add_function(wrap_pyfunction!(rust_diagnostic_viterbi, m)?)?;
     m.add_function(wrap_pyfunction!(rust_viterbi_decode_batch, m)?)?;

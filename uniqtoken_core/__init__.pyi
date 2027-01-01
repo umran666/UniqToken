@@ -28,6 +28,11 @@ class ViterbiSpan:
     start: int
     end: int
 
+class RustMergeTable:
+    def __init__(self, entries: Dict[str, int]) -> None: ...
+    def len(self) -> int: ...
+    def is_empty(self) -> bool: ...
+
 def rust_viterbi_decode(
     text: str,
     trie: RustPrefixTrie,
