@@ -3,6 +3,8 @@
 #[cfg(feature = "python")]
 use crate::error::{core_error, CoreError, CoreResult};
 #[cfg(feature = "python")]
+use crate::merge_engine::{self, RustMergeTable};
+#[cfg(feature = "python")]
 use crate::normalizer::{
     nfkc_cow, normalize_inner, normalize_with_alignment_inner, NormAlignment,
 };
@@ -10,6 +12,8 @@ use crate::normalizer::{
 use crate::trie::{CachedSegmentation, RustPrefixTrie};
 #[cfg(feature = "python")]
 use crate::viterbi::{decode_cached, viterbi_count};
+#[cfg(feature = "python")]
+use ahash::AHashMap;
 #[cfg(feature = "python")]
 use std::borrow::Cow;
 #[cfg(feature = "python")]
@@ -25,7 +29,7 @@ use regex::Regex;
 #[cfg(feature = "python")]
 use std::collections::HashSet;
 #[cfg(feature = "python")]
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 #[cfg(feature = "python")]
 use std::time::Instant;
 #[cfg(feature = "python")]
@@ -565,6 +569,136 @@ impl<'py> IntoPyObject<'py> for NativeTokens {
     }
 }
 
+/// Zero-overhead output wrapper: base Unigram keeps borrowed segmentation Arcs
+/// via `Segments`, while SuperBPE merged output owns merged piece strings.
+#[cfg(feature = "python")]
+pub(crate) enum NativeEncodedTokens {
+    Segments(NativeTokens),
+    Owned(Vec<String>),
+}
+
+#[cfg(feature = "python")]
+impl<'py> IntoPyObject<'py> for NativeEncodedTokens {
+    type Target = PyList;
+    type Output = Bound<'py, PyList>;
+    type Error = PyErr;
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        match self {
+            NativeEncodedTokens::Segments(s) => s.into_pyobject(py),
+            NativeEncodedTokens::Owned(v) => PyList::new(py, v.iter().map(String::as_str)),
+        }
+    }
+}
+
+#[cfg(feature = "python")]
+fn non_empty_merge_table(t: Option<&RustMergeTable>) -> Option<Arc<AHashMap<String, u32>>> {
+    t.filter(|table| !table.is_empty())
+        .map(RustMergeTable::clone_inner)
+}
+
+#[cfg(feature = "python")]
+fn apply_merge_table(
+    pieces: &[String],
+    table: &AHashMap<String, u32>,
+) -> CoreResult<merge_engine::Plan> {
+    merge_engine::apply(pieces, table, &[], None).map_err(|failure| {
+        CoreError(format!(
+            "merge_engine failed: {} (decisions_consumed={})",
+            failure.kind, failure.decisions_consumed
+        ))
+    })
+}
+
+#[cfg(feature = "python")]
+fn resolve_group_id(merged_id: Option<u64>, fallback_id: u32) -> CoreResult<u32> {
+    match merged_id {
+        Some(m) => u32::try_from(m)
+            .map_err(|_| CoreError(format!("merge_engine returned out-of-range token id: {m}"))),
+        None => Ok(fallback_id),
+    }
+}
+
+#[cfg(feature = "python")]
+fn map_batch_strs<T: AsRef<str> + Sync, R: Send>(
+    texts: &[T],
+    parallel: bool,
+    op: impl Fn(&str) -> CoreResult<R> + Sync,
+) -> CoreResult<Vec<R>> {
+    if !parallel {
+        return texts.iter().map(|text| op(text.as_ref())).collect();
+    }
+    texts.par_iter().map(|text| op(text.as_ref())).collect()
+}
+
+#[cfg(feature = "python")]
+fn run_batch<T: AsRef<str> + Sync, R: Send>(
+    py: Python<'_>,
+    borrowed: &[T],
+    parallel: bool,
+    op: impl Fn(&str) -> CoreResult<R> + Sync + Send,
+) -> CoreResult<Vec<R>> {
+    if !parallel {
+        return map_batch_strs(borrowed, false, op);
+    }
+    py.detach(|| map_batch_strs(borrowed, true, op))
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg(feature = "python")]
+fn encode_text_native_encoded(
+    text: &str,
+    trie: &RustPrefixTrie,
+    byte_fallback: bool,
+    space_char: char,
+    normalize_unicode: bool,
+    normalize_unicode_spaces: bool,
+    normalize_punctuation: bool,
+    lowercase: bool,
+    collapse_whitespaces: bool,
+    strip_whitespace: bool,
+    merge_table: Option<&AHashMap<String, u32>>,
+) -> CoreResult<NativeEncodedTokens> {
+    let Some(table) = merge_table.filter(|t| !t.is_empty()) else {
+        return encode_text_native_segments(
+            text,
+            trie,
+            byte_fallback,
+            space_char,
+            normalize_unicode,
+            normalize_unicode_spaces,
+            normalize_punctuation,
+            lowercase,
+            collapse_whitespaces,
+            strip_whitespace,
+        )
+        .map(NativeEncodedTokens::Segments);
+    };
+    native_security_gate(text)?;
+    let normalized = normalize_inner(
+        text,
+        space_char,
+        normalize_unicode,
+        normalize_unicode_spaces,
+        normalize_punctuation,
+        lowercase,
+        collapse_whitespaces,
+        strip_whitespace,
+    )?;
+    let mut pieces = Vec::new();
+    for_each_snapped_pretoken(&normalized, |chunk| {
+        let seg = decode_cached(chunk, trie, byte_fallback).map_err(CoreError)?;
+        pieces.extend(seg.iter().map(|(token, ..)| token.clone()));
+        Ok(())
+    })?;
+    if pieces.len() < 2 {
+        return Ok(NativeEncodedTokens::Owned(pieces));
+    }
+    let plan = apply_merge_table(&pieces, table)?;
+    Ok(NativeEncodedTokens::Owned(
+        plan.groups.into_iter().map(|(_, _, piece, _)| piece).collect(),
+    ))
+}
+
 #[allow(clippy::too_many_arguments)]
 #[cfg(feature = "python")]
 pub(crate) fn encode_text_native_segments(
@@ -632,36 +766,51 @@ pub fn rust_encode_text_native(
 #[cfg(feature = "python")]
 #[pyfunction(name = "rust_encode_text_native")]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (text, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false))]
+#[pyo3(signature = (text, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false, merge_table=None))]
 pub(crate) fn python_encode_text_native(
     text: &str, trie: &RustPrefixTrie, byte_fallback: bool, space_char: char,
     normalize_unicode: bool, normalize_unicode_spaces: bool,
     normalize_punctuation: bool, lowercase: bool,
     collapse_whitespaces: bool, strip_whitespace: bool,
-) -> CoreResult<NativeTokens> {
-    encode_text_native_segments(
+    merge_table: Option<&RustMergeTable>,
+) -> CoreResult<NativeEncodedTokens> {
+    let merge_arc = non_empty_merge_table(merge_table);
+    encode_text_native_encoded(
         text, trie, byte_fallback, space_char, normalize_unicode,
         normalize_unicode_spaces, normalize_punctuation, lowercase,
-        collapse_whitespaces, strip_whitespace,
+        collapse_whitespaces, strip_whitespace, merge_arc.as_deref(),
     )
 }
 
 #[cfg(feature = "python")]
 #[pyfunction(name = "rust_encode_text_native_batch")]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (texts, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false))]
+#[pyo3(signature = (texts, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false, merge_table=None))]
 pub(crate) fn python_encode_text_native_batch<'py>(
     py: Python<'py>, texts: &Bound<'py, PyAny>, trie: &RustPrefixTrie,
     byte_fallback: bool, space_char: char, normalize_unicode: bool,
     normalize_unicode_spaces: bool, normalize_punctuation: bool,
     lowercase: bool, collapse_whitespaces: bool, strip_whitespace: bool,
-) -> CoreResult<Vec<NativeTokens>> {
+    merge_table: Option<&RustMergeTable>,
+) -> CoreResult<Vec<NativeEncodedTokens>> {
     let borrowed = extract_borrowed_strings(texts)?;
-    encode_native_segments_batch(
-        py, &borrowed, trie, byte_fallback, space_char, normalize_unicode,
-        normalize_unicode_spaces, normalize_punctuation, lowercase,
-        collapse_whitespaces, strip_whitespace,
-    )
+    let merge_arc = non_empty_merge_table(merge_table);
+    let Some(table_arc) = merge_arc else {
+        return encode_native_segments_batch(
+            py, &borrowed, trie, byte_fallback, space_char, normalize_unicode,
+            normalize_unicode_spaces, normalize_punctuation, lowercase,
+            collapse_whitespaces, strip_whitespace,
+        )
+        .map(|rows| rows.into_iter().map(NativeEncodedTokens::Segments).collect());
+    };
+    let parallel = borrowed.len() >= 32;
+    run_batch(py, &borrowed, parallel, |text| {
+        encode_text_native_encoded(
+            text, trie, byte_fallback, space_char, normalize_unicode,
+            normalize_unicode_spaces, normalize_punctuation, lowercase,
+            collapse_whitespaces, strip_whitespace, Some(table_arc.as_ref()),
+        )
+    })
 }
 
 #[cfg(feature = "python")]
@@ -758,6 +907,7 @@ fn encode_text_native_ids_inner(
     lowercase: bool,
     collapse_whitespaces: bool,
     strip_whitespace: bool,
+    merge_table: Option<&AHashMap<String, u32>>,
 ) -> CoreResult<Vec<u32>> {
     native_security_gate(text)?;
     let normalized = normalize_inner(
@@ -770,25 +920,49 @@ fn encode_text_native_ids_inner(
         collapse_whitespaces,
         strip_whitespace,
     )?;
-    let mut ids: Vec<u32> = Vec::new();
+    let Some(table) = merge_table.filter(|t| !t.is_empty()) else {
+        let mut ids: Vec<u32> = Vec::new();
+        for_each_snapped_pretoken(&normalized, |chunk| {
+            let seg = decode_cached(chunk, trie, byte_fallback).map_err(CoreError)?;
+            for (token, token_id, ..) in seg.iter() {
+                let id = token_id.ok_or_else(|| {
+                    CoreError(format!("rust_encode_text_native_ids: decoded token {:?} has no integer ID", token))
+                })?;
+                ids.push(id);
+            }
+            Ok(())
+        })?;
+        return Ok(ids);
+    };
+    let mut pieces: Vec<String> = Vec::new();
+    let mut leaf_ids: Vec<u32> = Vec::new();
     for_each_snapped_pretoken(&normalized, |chunk| {
         let seg = decode_cached(chunk, trie, byte_fallback).map_err(CoreError)?;
         for (token, token_id, ..) in seg.iter() {
             let id = token_id.ok_or_else(|| {
                 CoreError(format!("rust_encode_text_native_ids: decoded token {:?} has no integer ID", token))
             })?;
-            ids.push(id);
+            pieces.push(token.clone());
+            leaf_ids.push(id);
         }
         Ok(())
     })?;
-    Ok(ids)
+    if pieces.len() < 2 {
+        return Ok(leaf_ids);
+    }
+    let plan = apply_merge_table(&pieces, table)?;
+    let mut out = Vec::with_capacity(plan.groups.len());
+    for (start, _end, _piece, merged_id) in plan.groups {
+        out.push(resolve_group_id(merged_id, leaf_ids[start])?);
+    }
+    Ok(out)
 }
 
 /// Fused single-text encode to token IDs: normalize + full pre-tokenizer regex + Viterbi -> u32 IDs in ONE FFI call.
 #[cfg(feature = "python")]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (text, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false))]
+#[pyo3(signature = (text, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false, merge_table=None))]
 pub fn rust_encode_text_native_ids(
     text: &str,
     trie: &RustPrefixTrie,
@@ -800,7 +974,9 @@ pub fn rust_encode_text_native_ids(
     lowercase: bool,
     collapse_whitespaces: bool,
     strip_whitespace: bool,
+    merge_table: Option<&RustMergeTable>,
 ) -> CoreResult<Vec<u32>> {
+    let merge_arc = non_empty_merge_table(merge_table);
     encode_text_native_ids_inner(
         text,
         trie,
@@ -812,6 +988,7 @@ pub fn rust_encode_text_native_ids(
         lowercase,
         collapse_whitespaces,
         strip_whitespace,
+        merge_arc.as_deref(),
     )
 }
 
@@ -819,7 +996,7 @@ pub fn rust_encode_text_native_ids(
 #[cfg(feature = "python")]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (texts, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false))]
+#[pyo3(signature = (texts, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false, merge_table=None))]
 pub fn rust_encode_text_native_ids_batch<'py>(
     py: Python<'py>,
     texts: &Bound<'py, PyAny>,
@@ -832,45 +1009,25 @@ pub fn rust_encode_text_native_ids_batch<'py>(
     lowercase: bool,
     collapse_whitespaces: bool,
     strip_whitespace: bool,
+    merge_table: Option<&RustMergeTable>,
 ) -> CoreResult<Vec<Vec<u32>>> {
     let borrowed = extract_borrowed_strings(texts)?;
-    if borrowed.len() < 32 {
-        return borrowed
-            .iter()
-            .map(|text| {
-                encode_text_native_ids_inner(
-                    text.as_ref(),
-                    trie,
-                    byte_fallback,
-                    space_char,
-                    normalize_unicode,
-                    normalize_unicode_spaces,
-                    normalize_punctuation,
-                    lowercase,
-                    collapse_whitespaces,
-                    strip_whitespace,
-                )
-            })
-            .collect();
-    }
-    py.detach(|| {
-        borrowed
-            .par_iter()
-            .map(|text| {
-                encode_text_native_ids_inner(
-                    text.as_ref(),
-                    trie,
-                    byte_fallback,
-                    space_char,
-                    normalize_unicode,
-                    normalize_unicode_spaces,
-                    normalize_punctuation,
-                    lowercase,
-                    collapse_whitespaces,
-                    strip_whitespace,
-                )
-            })
-            .collect()
+    let merge_arc = non_empty_merge_table(merge_table);
+    let parallel = borrowed.len() >= 32;
+    run_batch(py, &borrowed, parallel, |text| {
+        encode_text_native_ids_inner(
+            text,
+            trie,
+            byte_fallback,
+            space_char,
+            normalize_unicode,
+            normalize_unicode_spaces,
+            normalize_punctuation,
+            lowercase,
+            collapse_whitespaces,
+            strip_whitespace,
+            merge_arc.as_deref(),
+        )
     })
 }
 
@@ -899,16 +1056,22 @@ pub fn rust_allocation_profile_native_batch<'py>(
         let (result, counts) = crate::allocation_profile::measure(|| rust_encode_text_native_ids_batch(
             py, texts, trie, byte_fallback, space_char, normalize_unicode,
             normalize_unicode_spaces, normalize_punctuation, lowercase,
-            collapse_whitespaces, strip_whitespace,
+            collapse_whitespaces, strip_whitespace, None,
         ))?;
         Ok((None, Some(result?), counts))
     } else {
         let (result, counts) = crate::allocation_profile::measure(|| python_encode_text_native_batch(
             py, texts, trie, byte_fallback, space_char, normalize_unicode,
             normalize_unicode_spaces, normalize_punctuation, lowercase,
-            collapse_whitespaces, strip_whitespace,
+            collapse_whitespaces, strip_whitespace, None,
         ))?;
-        let strings = result?.iter().map(|row| row.iter().map(str::to_owned).collect()).collect();
+        let strings = result?
+            .into_iter()
+            .map(|row| match row {
+                NativeEncodedTokens::Segments(s) => s.iter().map(str::to_owned).collect(),
+                NativeEncodedTokens::Owned(v) => v,
+            })
+            .collect();
         Ok((Some(strings), None, counts))
     }
 }
@@ -1050,6 +1213,7 @@ fn count_text_native_inner(
     lowercase: bool,
     collapse_whitespaces: bool,
     strip_whitespace: bool,
+    merge_table: Option<&AHashMap<String, u32>>,
 ) -> CoreResult<usize> {
     if text.is_empty() {
         return Ok(0);
@@ -1065,6 +1229,19 @@ fn count_text_native_inner(
         collapse_whitespaces,
         strip_whitespace,
     )?;
+    if let Some(table) = merge_table.filter(|t| !t.is_empty()) {
+        let mut pieces = Vec::new();
+        for_each_snapped_pretoken(normalized.as_ref(), |chunk| {
+            let seg = decode_cached(chunk, trie, byte_fallback).map_err(CoreError)?;
+            pieces.extend(seg.iter().map(|(token, ..)| token.clone()));
+            Ok(())
+        })?;
+        if pieces.len() < 2 {
+            return Ok(pieces.len());
+        }
+        let plan = apply_merge_table(&pieces, table)?;
+        return Ok(plan.groups.len());
+    }
     let mut total_tokens: usize = 0;
     for_each_snapped_pretoken(normalized.as_ref(), |chunk| {
         total_tokens += viterbi_count(chunk, trie, byte_fallback).map_err(CoreError)?;
@@ -1077,7 +1254,7 @@ fn count_text_native_inner(
 #[cfg(feature = "python")]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (text, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false))]
+#[pyo3(signature = (text, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false, merge_table=None))]
 pub fn rust_count_tokens(
     text: &str,
     trie: &RustPrefixTrie,
@@ -1089,7 +1266,9 @@ pub fn rust_count_tokens(
     lowercase: bool,
     collapse_whitespaces: bool,
     strip_whitespace: bool,
+    merge_table: Option<&RustMergeTable>,
 ) -> CoreResult<usize> {
+    let merge_arc = non_empty_merge_table(merge_table);
     count_text_native_inner(
         text,
         trie,
@@ -1101,6 +1280,7 @@ pub fn rust_count_tokens(
         lowercase,
         collapse_whitespaces,
         strip_whitespace,
+        merge_arc.as_deref(),
     )
 }
 
@@ -1108,7 +1288,7 @@ pub fn rust_count_tokens(
 #[cfg(feature = "python")]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (texts, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false))]
+#[pyo3(signature = (texts, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false, merge_table=None))]
 pub fn rust_count_tokens_batch<'py>(
     py: Python<'py>,
     texts: &Bound<'py, PyAny>,
@@ -1121,47 +1301,27 @@ pub fn rust_count_tokens_batch<'py>(
     lowercase: bool,
     collapse_whitespaces: bool,
     strip_whitespace: bool,
+    merge_table: Option<&RustMergeTable>,
 ) -> CoreResult<Vec<usize>> {
     let borrowed = extract_borrowed_strings(texts)?;
+    let merge_arc = non_empty_merge_table(merge_table);
     let total_bytes: usize = borrowed.iter().map(|s| s.len()).sum();
-    if borrowed.len() >= 2 && (borrowed.len() >= 32 || total_bytes >= 16_384) {
-        return py.detach(|| {
-            borrowed
-                .par_iter()
-                .map(|text| {
-                    count_text_native_inner(
-                        text.as_ref(),
-                        trie,
-                        byte_fallback,
-                        space_char,
-                        normalize_unicode,
-                        normalize_unicode_spaces,
-                        normalize_punctuation,
-                        lowercase,
-                        collapse_whitespaces,
-                        strip_whitespace,
-                    )
-                })
-                .collect()
-        });
-    }
-    borrowed
-        .iter()
-        .map(|text| {
-            count_text_native_inner(
-                text.as_ref(),
-                trie,
-                byte_fallback,
-                space_char,
-                normalize_unicode,
-                normalize_unicode_spaces,
-                normalize_punctuation,
-                lowercase,
-                collapse_whitespaces,
-                strip_whitespace,
-            )
-        })
-        .collect()
+    let parallel = borrowed.len() >= 2 && (borrowed.len() >= 32 || total_bytes >= 16_384);
+    run_batch(py, &borrowed, parallel, |text| {
+        count_text_native_inner(
+            text,
+            trie,
+            byte_fallback,
+            space_char,
+            normalize_unicode,
+            normalize_unicode_spaces,
+            normalize_punctuation,
+            lowercase,
+            collapse_whitespaces,
+            strip_whitespace,
+            merge_arc.as_deref(),
+        )
+    })
 }
 
 /// Compact raw-offset token entry: `(token_text, token_id, raw_char_start, raw_char_end)`.
@@ -1181,6 +1341,7 @@ fn encode_text_native_with_offsets_inner(
     lowercase: bool,
     collapse_whitespaces: bool,
     strip_whitespace: bool,
+    merge_table: Option<&AHashMap<String, u32>>,
 ) -> CoreResult<Vec<NativeOffsetToken>> {
     native_security_gate(text)?;
     let (normalized_cow, alignment) = normalize_with_alignment_inner(
@@ -1259,14 +1420,27 @@ fn encode_text_native_with_offsets_inner(
         }
         Ok(())
     })?;
-    Ok(out)
+    let Some(table) = merge_table.filter(|t| !t.is_empty()) else {
+        return Ok(out);
+    };
+    if out.len() < 2 {
+        return Ok(out);
+    }
+    let pieces: Vec<String> = out.iter_mut().map(|(tok, ..)| std::mem::take(tok)).collect();
+    let plan = apply_merge_table(&pieces, table)?;
+    let mut merged = Vec::with_capacity(plan.groups.len());
+    for (start, end, piece, merged_id) in plan.groups {
+        let id = resolve_group_id(merged_id, out[start].1)?;
+        merged.push((piece, id, out[start].2, out[end - 1].3));
+    }
+    Ok(merged)
 }
 
 /// Fused single-text encode with raw-text character offsets in ONE FFI call.
 #[cfg(feature = "python")]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (text, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false))]
+#[pyo3(signature = (text, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false, merge_table=None))]
 pub fn rust_encode_text_native_with_offsets(
     text: &str,
     trie: &RustPrefixTrie,
@@ -1278,7 +1452,9 @@ pub fn rust_encode_text_native_with_offsets(
     lowercase: bool,
     collapse_whitespaces: bool,
     strip_whitespace: bool,
+    merge_table: Option<&RustMergeTable>,
 ) -> CoreResult<Vec<NativeOffsetToken>> {
+    let merge_arc = non_empty_merge_table(merge_table);
     encode_text_native_with_offsets_inner(
         text,
         trie,
@@ -1290,6 +1466,7 @@ pub fn rust_encode_text_native_with_offsets(
         lowercase,
         collapse_whitespaces,
         strip_whitespace,
+        merge_arc.as_deref(),
     )
 }
 
@@ -1298,7 +1475,7 @@ pub fn rust_encode_text_native_with_offsets(
 #[cfg(feature = "python")]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (texts, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false))]
+#[pyo3(signature = (texts, trie, byte_fallback=true, space_char='\u{2581}', normalize_unicode=true, normalize_unicode_spaces=true, normalize_punctuation=false, lowercase=false, collapse_whitespaces=false, strip_whitespace=false, merge_table=None))]
 pub fn rust_encode_text_native_with_offsets_batch<'py>(
     py: Python<'py>,
     texts: &Bound<'py, PyAny>,
@@ -1311,47 +1488,27 @@ pub fn rust_encode_text_native_with_offsets_batch<'py>(
     lowercase: bool,
     collapse_whitespaces: bool,
     strip_whitespace: bool,
+    merge_table: Option<&RustMergeTable>,
 ) -> CoreResult<Vec<Vec<NativeOffsetToken>>> {
     let borrowed = extract_borrowed_strings(texts)?;
+    let merge_arc = non_empty_merge_table(merge_table);
     let total_bytes: usize = borrowed.iter().map(|s| s.len()).sum();
-    if borrowed.len() >= 2 && (borrowed.len() >= 32 || total_bytes >= 16_384) {
-        return py.detach(|| {
-            borrowed
-                .par_iter()
-                .map(|text| {
-                    encode_text_native_with_offsets_inner(
-                        text.as_ref(),
-                        trie,
-                        byte_fallback,
-                        space_char,
-                        normalize_unicode,
-                        normalize_unicode_spaces,
-                        normalize_punctuation,
-                        lowercase,
-                        collapse_whitespaces,
-                        strip_whitespace,
-                    )
-                })
-                .collect()
-        });
-    }
-    borrowed
-        .iter()
-        .map(|text| {
-            encode_text_native_with_offsets_inner(
-                text.as_ref(),
-                trie,
-                byte_fallback,
-                space_char,
-                normalize_unicode,
-                normalize_unicode_spaces,
-                normalize_punctuation,
-                lowercase,
-                collapse_whitespaces,
-                strip_whitespace,
-            )
-        })
-        .collect()
+    let parallel = borrowed.len() >= 2 && (borrowed.len() >= 32 || total_bytes >= 16_384);
+    run_batch(py, &borrowed, parallel, |text| {
+        encode_text_native_with_offsets_inner(
+            text,
+            trie,
+            byte_fallback,
+            space_char,
+            normalize_unicode,
+            normalize_unicode_spaces,
+            normalize_punctuation,
+            lowercase,
+            collapse_whitespaces,
+            strip_whitespace,
+            merge_arc.as_deref(),
+        )
+    })
 }
 
 #[cfg(all(test, feature = "python"))]
@@ -1360,7 +1517,6 @@ mod tests {
 
     #[test]
     fn token_iterator_has_exact_size_across_empty_and_retained_segments() {
-        use std::sync::Arc;
         let segment = Arc::new(vec![("hello".to_owned(), Some(1), 0, 5), ("!".to_owned(), Some(2), 5, 6)]);
         let tokens = NativeTokens(vec![Arc::new(Vec::new()), segment.clone(), Arc::new(Vec::new()), segment]);
         let mut iter = tokens.iter();
@@ -1414,7 +1570,7 @@ mod tests {
             .unwrap()
             .len();
             let got_count = count_text_native_inner(
-                s, &trie, true, '\u{2581}', true, true, false, false, false, false,
+                s, &trie, true, '\u{2581}', true, true, false, false, false, false, None,
             )
             .unwrap();
             assert_eq!(got_count, expected_len, "count mismatch on {:?}", s);
@@ -1498,7 +1654,7 @@ mod tests {
 
         // ASCII identity spans
         let ascii = encode_text_native_with_offsets_inner(
-            "hello world", &trie, true, '\u{2581}', true, true, false, false, false, false,
+            "hello world", &trie, true, '\u{2581}', true, true, false, false, false, false, None,
         )
         .unwrap();
         assert_eq!(
@@ -1509,7 +1665,7 @@ mod tests {
         // Combining mark composition + multi-byte emoji falling back to 4 UTF-8 bytes
         let text = "Cafe\u{0301} 😀";
         let offsets = encode_text_native_with_offsets_inner(
-            text, &trie, true, '\u{2581}', true, true, false, false, false, false,
+            text, &trie, true, '\u{2581}', true, true, false, false, false, false, None,
         )
         .unwrap();
         assert_eq!(
@@ -1527,15 +1683,340 @@ mod tests {
 
         // Ligature expansion: "ﬁ" -> "fi" spanning raw (0, 1).
         let lig = encode_text_native_with_offsets_inner(
-            "\u{FB01}", &trie, true, '\u{2581}', true, true, false, false, false, false,
+            "\u{FB01}", &trie, true, '\u{2581}', true, true, false, false, false, false, None,
         )
         .unwrap();
         assert_eq!(lig, vec![("fi".to_owned(), 259, 0, 1)]);
 
         // Security gate rejects control-token syntax even after NFKC
         assert!(encode_text_native_with_offsets_inner(
-            "＜｜unk｜＞", &trie, true, '\u{2581}', true, true, false, false, false, false,
+            "＜｜unk｜＞", &trie, true, '\u{2581}', true, true, false, false, false, false, None,
         )
         .is_err());
+    }
+
+    fn encoded_to_strings(tokens: NativeEncodedTokens) -> Vec<String> {
+        match tokens {
+            NativeEncodedTokens::Segments(s) => s.iter().map(str::to_owned).collect(),
+            NativeEncodedTokens::Owned(v) => v,
+        }
+    }
+
+    fn build_superbpe_test_trie() -> RustPrefixTrie {
+        let mut trie = RustPrefixTrie::new(Some(16));
+        for b in 0..=255u8 {
+            trie.insert(&format!("<0x{b:02X}>"), -10.0, Some(b as u32)).unwrap();
+        }
+        let vocab = [
+            ("the", -0.5, 256),
+            ("\u{2581}quick", -0.5, 257),
+            ("\u{2581}", -0.8, 258),
+            ("quick", -0.8, 259),
+            ("a", -0.5, 260),
+            ("\u{2581}b", -0.5, 261),
+            ("\u{2581}c", -0.5, 262),
+            ("Caf", -0.5, 263),
+            ("\u{00E9}", -0.5, 264),
+            ("!", -0.5, 265),
+        ];
+        for (tok, lp, id) in vocab {
+            trie.insert(tok, lp, Some(id)).unwrap();
+        }
+        trie
+    }
+
+    #[test]
+    fn pipeline_merges_across_pretoken_chunks_in_all_four_modes() {
+        let trie = build_superbpe_test_trie();
+        let chunks = snapped_pretokens("the\u{2581}quick");
+        assert!(chunks.len() >= 2, "expected cross-chunk pretokens, got {:?}", chunks);
+
+        let mut table = AHashMap::new();
+        table.insert("the\u{2581}".to_owned(), 899u32);
+        table.insert("the\u{2581}quick".to_owned(), 900u32);
+
+        let encoded = encode_text_native_encoded(
+            "the quick", &trie, true, '\u{2581}', true, true, false, false, false, false,
+            Some(&table),
+        )
+        .unwrap();
+        assert_eq!(encoded_to_strings(encoded), vec!["the\u{2581}quick".to_owned()]);
+
+        let ids = encode_text_native_ids_inner(
+            "the quick", &trie, true, '\u{2581}', true, true, false, false, false, false,
+            Some(&table),
+        )
+        .unwrap();
+        assert_eq!(ids, vec![900u32]);
+
+        let count = count_text_native_inner(
+            "the quick", &trie, true, '\u{2581}', true, true, false, false, false, false,
+            Some(&table),
+        )
+        .unwrap();
+        assert_eq!(count, 1);
+
+        let offsets = encode_text_native_with_offsets_inner(
+            "the quick", &trie, true, '\u{2581}', true, true, false, false, false, false,
+            Some(&table),
+        )
+        .unwrap();
+        assert_eq!(offsets, vec![("the\u{2581}quick".to_owned(), 900u32, 0, 9)]);
+    }
+
+    #[test]
+    fn pipeline_none_and_empty_table_preserve_base_path() {
+        let trie = build_superbpe_test_trie();
+        let empty = AHashMap::new();
+        let samples = ["", "the quick", "a b c", "Cafe\u{0301} 😀!"];
+
+        for s in samples {
+            let enc_none = encode_text_native_encoded(
+                s, &trie, true, '\u{2581}', true, true, false, false, false, false, None,
+            )
+            .unwrap();
+            let enc_empty = encode_text_native_encoded(
+                s, &trie, true, '\u{2581}', true, true, false, false, false, false, Some(&empty),
+            )
+            .unwrap();
+            assert!(matches!(enc_none, NativeEncodedTokens::Segments(_)));
+            assert!(matches!(enc_empty, NativeEncodedTokens::Segments(_)));
+            assert_eq!(encoded_to_strings(enc_none), encoded_to_strings(enc_empty));
+
+            let ids_none = encode_text_native_ids_inner(
+                s, &trie, true, '\u{2581}', true, true, false, false, false, false, None,
+            )
+            .unwrap();
+            let ids_empty = encode_text_native_ids_inner(
+                s, &trie, true, '\u{2581}', true, true, false, false, false, false, Some(&empty),
+            )
+            .unwrap();
+            assert_eq!(ids_none, ids_empty);
+
+            let cnt_none = count_text_native_inner(
+                s, &trie, true, '\u{2581}', true, true, false, false, false, false, None,
+            )
+            .unwrap();
+            let cnt_empty = count_text_native_inner(
+                s, &trie, true, '\u{2581}', true, true, false, false, false, false, Some(&empty),
+            )
+            .unwrap();
+            let norm = normalize_inner(s, '\u{2581}', true, true, false, false, false, false).unwrap();
+            let mut base_viterbi = 0usize;
+            for_each_snapped_pretoken(&norm, |chunk| {
+                base_viterbi += viterbi_count(chunk, &trie, true).map_err(CoreError)?;
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(cnt_none, base_viterbi);
+            assert_eq!(cnt_empty, base_viterbi);
+
+            let off_none = encode_text_native_with_offsets_inner(
+                s, &trie, true, '\u{2581}', true, true, false, false, false, false, None,
+            )
+            .unwrap();
+            let off_empty = encode_text_native_with_offsets_inner(
+                s, &trie, true, '\u{2581}', true, true, false, false, false, false, Some(&empty),
+            )
+            .unwrap();
+            assert_eq!(off_none, off_empty);
+        }
+    }
+
+    #[test]
+    fn pipeline_preserves_unmerged_leaf_ids_and_rejects_none_leaf_pre_merge() {
+        let trie = build_superbpe_test_trie();
+        let mut table = AHashMap::new();
+        table.insert("a\u{2581}b".to_owned(), 500u32);
+
+        let ids = encode_text_native_ids_inner(
+            "a b c", &trie, true, '\u{2581}', true, true, false, false, false, false, Some(&table),
+        )
+        .unwrap();
+        assert_eq!(ids, vec![500u32, 262u32]);
+
+        let offsets = encode_text_native_with_offsets_inner(
+            "a b c", &trie, true, '\u{2581}', true, true, false, false, false, false, Some(&table),
+        )
+        .unwrap();
+        assert_eq!(
+            offsets,
+            vec![
+                ("a\u{2581}b".to_owned(), 500u32, 0, 3),
+                ("\u{2581}c".to_owned(), 262u32, 3, 5),
+            ]
+        );
+
+        let mut none_id_trie = RustPrefixTrie::new(Some(16));
+        none_id_trie.insert("x", -0.5, None).unwrap();
+        none_id_trie.insert("y", -0.5, Some(10)).unwrap();
+        none_id_trie.insert("z", -0.5, Some(11)).unwrap();
+
+        let mut xy_table = AHashMap::new();
+        xy_table.insert("xy".to_owned(), 777u32);
+
+        let err_ids = encode_text_native_ids_inner(
+            "xyz", &none_id_trie, false, '\u{2581}', true, true, false, false, false, false,
+            Some(&xy_table),
+        )
+        .unwrap_err();
+        assert!(err_ids.0.contains("has no integer ID"), "unexpected error: {}", err_ids.0);
+        assert!(!err_ids.0.contains("merge_engine failed"), "unexpected error: {}", err_ids.0);
+
+        let err_off = encode_text_native_with_offsets_inner(
+            "xyz", &none_id_trie, false, '\u{2581}', true, true, false, false, false, false,
+            Some(&xy_table),
+        )
+        .unwrap_err();
+        assert!(err_off.0.contains("has no integer ID"), "unexpected error: {}", err_off.0);
+        assert!(!err_off.0.contains("merge_engine failed"), "unexpected error: {}", err_off.0);
+
+        let enc = encode_text_native_encoded(
+            "xyz", &none_id_trie, false, '\u{2581}', true, true, false, false, false, false,
+            Some(&xy_table),
+        )
+        .unwrap();
+        assert_eq!(encoded_to_strings(enc), vec!["xy".to_owned(), "z".to_owned()]);
+
+        let cnt = count_text_native_inner(
+            "xyz", &none_id_trie, false, '\u{2581}', true, true, false, false, false, false,
+            Some(&xy_table),
+        )
+        .unwrap();
+        assert_eq!(cnt, 2);
+    }
+
+    #[test]
+    fn pipeline_offset_rule_uses_first_start_last_end_and_handles_byte_fallback() {
+        let trie = build_superbpe_test_trie();
+        let text = "Cafe\u{0301} 😀!";
+        let base_leaves = encode_text_native_with_offsets_inner(
+            text, &trie, true, '\u{2581}', true, true, false, false, false, false, None,
+        )
+        .unwrap();
+        assert_eq!(
+            base_leaves,
+            vec![
+                ("Caf".to_owned(), 263, 0, 3),
+                ("\u{00E9}".to_owned(), 264, 3, 5),
+                ("\u{2581}".to_owned(), 258, 5, 6),
+                ("<0xF0>".to_owned(), 0xF0, 6, 7),
+                ("<0x9F>".to_owned(), 0x9F, 6, 7),
+                ("<0x98>".to_owned(), 0x98, 6, 7),
+                ("<0x80>".to_owned(), 0x80, 6, 7),
+                ("!".to_owned(), 265, 7, 8),
+            ]
+        );
+
+        let mut table = AHashMap::new();
+        table.insert("Caf\u{00E9}".to_owned(), 901u32);
+        table.insert("\u{2581}<0xF0>".to_owned(), 902u32);
+        table.insert("\u{2581}<0xF0><0x9F>".to_owned(), 903u32);
+        table.insert("<0x98><0x80>".to_owned(), 904u32);
+        table.insert("<0x98><0x80>!".to_owned(), 905u32);
+
+        let merged = encode_text_native_with_offsets_inner(
+            text, &trie, true, '\u{2581}', true, true, false, false, false, false, Some(&table),
+        )
+        .unwrap();
+        assert_eq!(
+            merged,
+            vec![
+                ("Caf\u{00E9}".to_owned(), 901, base_leaves[0].2, base_leaves[1].3),
+                ("\u{2581}<0xF0><0x9F>".to_owned(), 903, base_leaves[2].2, base_leaves[4].3),
+                ("<0x98><0x80>!".to_owned(), 905, base_leaves[5].2, base_leaves[7].3),
+            ]
+        );
+    }
+
+    #[test]
+    fn batch_error_fails_wholesale_without_partial_output() {
+        let trie = build_superbpe_test_trie();
+        let mut table = AHashMap::new();
+        table.insert("the\u{2581}".to_owned(), 899u32);
+        table.insert("the\u{2581}quick".to_owned(), 900u32);
+        table.insert("a\u{2581}b".to_owned(), 500u32);
+
+        let good_texts: Vec<&str> = (0..36)
+            .map(|i| if i % 2 == 0 { "the quick" } else { "a b c" })
+            .collect();
+        let mut bad_texts = good_texts.clone();
+        bad_texts[17] = "safe <|bad|>";
+
+        assert!(map_batch_strs(&bad_texts, bad_texts.len() >= 32, |t| {
+            encode_text_native_encoded(
+                t, &trie, true, '\u{2581}', true, true, false, false, false, false, Some(&table),
+            )
+        })
+        .is_err());
+        assert!(map_batch_strs(&bad_texts, bad_texts.len() >= 32, |t| {
+            encode_text_native_ids_inner(
+                t, &trie, true, '\u{2581}', true, true, false, false, false, false, Some(&table),
+            )
+        })
+        .is_err());
+        assert!(map_batch_strs(&bad_texts, bad_texts.len() >= 32, |t| {
+            count_text_native_inner(
+                t, &trie, true, '\u{2581}', true, true, false, false, false, false, Some(&table),
+            )
+        })
+        .is_err());
+        assert!(map_batch_strs(&bad_texts, bad_texts.len() >= 32, |t| {
+            encode_text_native_with_offsets_inner(
+                t, &trie, true, '\u{2581}', true, true, false, false, false, false, Some(&table),
+            )
+        })
+        .is_err());
+
+        for opt_table in [None, Some(&table)] {
+            let batch_enc = map_batch_strs(&good_texts, good_texts.len() >= 32, |t| {
+                encode_text_native_encoded(
+                    t, &trie, true, '\u{2581}', true, true, false, false, false, false, opt_table,
+                )
+            })
+            .unwrap();
+            let batch_ids = map_batch_strs(&good_texts, good_texts.len() >= 32, |t| {
+                encode_text_native_ids_inner(
+                    t, &trie, true, '\u{2581}', true, true, false, false, false, false, opt_table,
+                )
+            })
+            .unwrap();
+            let batch_cnt = map_batch_strs(&good_texts, good_texts.len() >= 32, |t| {
+                count_text_native_inner(
+                    t, &trie, true, '\u{2581}', true, true, false, false, false, false, opt_table,
+                )
+            })
+            .unwrap();
+            let batch_off = map_batch_strs(&good_texts, good_texts.len() >= 32, |t| {
+                encode_text_native_with_offsets_inner(
+                    t, &trie, true, '\u{2581}', true, true, false, false, false, false, opt_table,
+                )
+            })
+            .unwrap();
+
+            assert_eq!(batch_enc.len(), good_texts.len());
+            for (i, (t, b_enc)) in good_texts.iter().zip(batch_enc).enumerate() {
+                let s_enc = encode_text_native_encoded(
+                    t, &trie, true, '\u{2581}', true, true, false, false, false, false, opt_table,
+                )
+                .unwrap();
+                let s_ids = encode_text_native_ids_inner(
+                    t, &trie, true, '\u{2581}', true, true, false, false, false, false, opt_table,
+                )
+                .unwrap();
+                let s_cnt = count_text_native_inner(
+                    t, &trie, true, '\u{2581}', true, true, false, false, false, false, opt_table,
+                )
+                .unwrap();
+                let s_off = encode_text_native_with_offsets_inner(
+                    t, &trie, true, '\u{2581}', true, true, false, false, false, false, opt_table,
+                )
+                .unwrap();
+                assert_eq!(encoded_to_strings(b_enc), encoded_to_strings(s_enc));
+                assert_eq!(batch_ids[i], s_ids);
+                assert_eq!(batch_cnt[i], s_cnt);
+                assert_eq!(batch_off[i], s_off);
+            }
+        }
     }
 }

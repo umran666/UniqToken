@@ -28,6 +28,11 @@ class ViterbiSpan:
     start: int
     end: int
 
+class RustMergeTable:
+    def __init__(self, entries: Dict[str, int]) -> None: ...
+    def len(self) -> int: ...
+    def is_empty(self) -> bool: ...
+
 def rust_viterbi_decode(
     text: str,
     trie: RustPrefixTrie,
@@ -69,6 +74,7 @@ def rust_encode_text_native(
     lowercase: bool = False,
     collapse_whitespaces: bool = False,
     strip_whitespace: bool = False,
+    merge_table: Optional[RustMergeTable] = None,
 ) -> List[str]: ...
 def rust_encode_text_native_batch(
     texts: Sequence[str],
@@ -81,6 +87,7 @@ def rust_encode_text_native_batch(
     lowercase: bool = False,
     collapse_whitespaces: bool = False,
     strip_whitespace: bool = False,
+    merge_table: Optional[RustMergeTable] = None,
 ) -> List[List[str]]: ...
 def rust_encode_text_native_ids(
     text: str,
@@ -93,6 +100,7 @@ def rust_encode_text_native_ids(
     lowercase: bool = False,
     collapse_whitespaces: bool = False,
     strip_whitespace: bool = False,
+    merge_table: Optional[RustMergeTable] = None,
 ) -> List[int]: ...
 def rust_encode_text_native_ids_batch(
     texts: Sequence[str],
@@ -105,6 +113,7 @@ def rust_encode_text_native_ids_batch(
     lowercase: bool = False,
     collapse_whitespaces: bool = False,
     strip_whitespace: bool = False,
+    merge_table: Optional[RustMergeTable] = None,
 ) -> List[List[int]]: ...
 def rust_encode_text_native_with_offsets(
     text: str,
@@ -117,6 +126,7 @@ def rust_encode_text_native_with_offsets(
     lowercase: bool = False,
     collapse_whitespaces: bool = False,
     strip_whitespace: bool = False,
+    merge_table: Optional[RustMergeTable] = None,
 ) -> List[Tuple[str, int, int, int]]: ...
 def rust_encode_text_native_with_offsets_batch(
     texts: Sequence[str],
@@ -129,6 +139,7 @@ def rust_encode_text_native_with_offsets_batch(
     lowercase: bool = False,
     collapse_whitespaces: bool = False,
     strip_whitespace: bool = False,
+    merge_table: Optional[RustMergeTable] = None,
 ) -> List[List[Tuple[str, int, int, int]]]: ...
 def rust_count_tokens(
     text: str,
@@ -141,6 +152,7 @@ def rust_count_tokens(
     lowercase: bool = False,
     collapse_whitespaces: bool = False,
     strip_whitespace: bool = False,
+    merge_table: Optional[RustMergeTable] = None,
 ) -> int: ...
 def rust_count_tokens_batch(
     texts: Sequence[str],
@@ -153,6 +165,7 @@ def rust_count_tokens_batch(
     lowercase: bool = False,
     collapse_whitespaces: bool = False,
     strip_whitespace: bool = False,
+    merge_table: Optional[RustMergeTable] = None,
 ) -> List[int]: ...
 def rust_profile_native_batch(
     texts: Sequence[str],

@@ -319,7 +319,7 @@ class TestNativeFusedOffsets:
         assert non_pipe_tok._native_pipeline_kwargs() is None
         _assert_matches_python_and_oracle(non_pipe_tok, "hello <custom_sep> world", check_oracle=False)
 
-        # SuperBPE cross-word merge fallback
+        # SuperBPE cross-word merges: fused native when RustMergeTable exists, fallback otherwise
         new_id = max(tok.model.token_to_id.values()) + 1
         merged_tok = "The▁quick"
         model = dataclasses.replace(
@@ -329,15 +329,30 @@ class TestNativeFusedOffsets:
             id_to_token={**tok.model.id_to_token, new_id: merged_tok},
         )
         sbp_tok = CustomTokenizer(tok.normalizer, tok.pre_tokenizer, model)
-        assert sbp_tok._native_pipeline_kwargs() is None
         got = sbp_tok.encode_with_offsets("The quick fox")
-        assert _snapshot(got) == _snapshot(
-            CustomTokenizer(
+        if getattr(tokenizer_module._native_core, "RustMergeTable", None) is not None:
+            kwargs = sbp_tok._native_pipeline_kwargs()
+            assert kwargs is not None and "merge_table" in kwargs
+            with patch.object(tokenizer_module, "_native_core", None):
+                py_got = sbp_tok.encode_with_offsets("The quick fox")
+            assert _snapshot(got) == _snapshot(py_got)
+            fast_tok = CustomTokenizer(
                 sbp_tok.normalizer,
                 sbp_tok.pre_tokenizer,
-                dataclasses.replace(model),
-            ).encode_with_offsets("The quick fox")
-        )
+                model,
+                merge_engine="fast",
+            )
+            assert fast_tok._native_pipeline_kwargs() is None
+            assert _snapshot(got) == _snapshot(fast_tok.encode_with_offsets("The quick fox"))
+        else:
+            assert sbp_tok._native_pipeline_kwargs() is None
+            assert _snapshot(got) == _snapshot(
+                CustomTokenizer(
+                    sbp_tok.normalizer,
+                    sbp_tok.pre_tokenizer,
+                    dataclasses.replace(model),
+                ).encode_with_offsets("The quick fox")
+            )
 
     def test_byte_fallback_disabled_unknown_chars_and_covered_native(self) -> None:
         # 1. byte_fallback=False with unk_token in vocab emits <unk> via Python fallback

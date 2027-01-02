@@ -2,8 +2,29 @@
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
+#[cfg(feature = "python")]
+use std::sync::Arc;
 
-type Group = (usize, usize, String, Option<u64>);
+#[cfg(feature = "python")]
+use pyo3::prelude::*;
+
+pub(crate) trait EligibleLookup {
+    fn get_id(&self, key: &str) -> Option<u64>;
+}
+
+impl EligibleLookup for HashMap<String, u64> {
+    fn get_id(&self, key: &str) -> Option<u64> {
+        self.get(key).copied()
+    }
+}
+
+impl EligibleLookup for ahash::AHashMap<String, u32> {
+    fn get_id(&self, key: &str) -> Option<u64> {
+        self.get(key).copied().map(u64::from)
+    }
+}
+
+pub(crate) type Group = (usize, usize, String, Option<u64>);
 // Pass, original left leaf, right node, left generation, right generation.
 type Candidate = (usize, usize, usize, usize, usize);
 
@@ -19,16 +40,16 @@ struct Node {
 }
 
 #[derive(Debug)]
-struct Plan {
-    groups: Vec<Group>,
-    applied_merges: usize,
-    decisions_consumed: usize,
+pub(crate) struct Plan {
+    pub(crate) groups: Vec<Group>,
+    pub(crate) applied_merges: usize,
+    pub(crate) decisions_consumed: usize,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct Failure {
-    kind: &'static str,
-    decisions_consumed: usize,
+pub(crate) struct Failure {
+    pub(crate) kind: &'static str,
+    pub(crate) decisions_consumed: usize,
 }
 
 fn enqueue(queue: &mut BinaryHeap<Reverse<Candidate>>, nodes: &[Node], left: usize, pass: usize) {
@@ -55,9 +76,9 @@ fn partition_valid(groups: &[Group], leaves: usize, applied: usize) -> bool {
     cursor == leaves && leaves.checked_sub(groups.len()) == Some(applied)
 }
 
-fn apply(
+pub(crate) fn apply<T: EligibleLookup>(
     pieces: &[String],
-    eligible: &HashMap<String, u64>,
+    eligible: &T,
     hard_cuts: &[usize],
     tape: Option<&[bool]>,
 ) -> Result<Plan, Failure> {
@@ -115,7 +136,7 @@ fn apply(
         }
         let mut result = nodes[left].piece.clone();
         result.push_str(&nodes[right].piece);
-        let Some(&result_id) = eligible.get(&result) else {
+        let Some(result_id) = eligible.get_id(&result) else {
             continue;
         };
         if let Some(decisions) = tape {
@@ -175,6 +196,57 @@ fn apply(
 }
 
 #[cfg(feature = "python")]
+#[pyclass(frozen, from_py_object)]
+#[derive(Clone)]
+pub struct RustMergeTable {
+    inner: Arc<ahash::AHashMap<String, u32>>,
+}
+
+#[cfg(feature = "python")]
+#[pymethods]
+impl RustMergeTable {
+    #[new]
+    pub fn new(entries: &Bound<'_, pyo3::types::PyDict>) -> PyResult<Self> {
+        let mut map = ahash::AHashMap::with_capacity(entries.len());
+        for (k, v) in entries.iter() {
+            let key: String = k.extract()?;
+            if v.is_instance_of::<pyo3::types::PyBool>() {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "RustMergeTable token IDs must be int, not bool",
+                ));
+            }
+            let val: u32 = v.extract()?;
+            map.insert(key, val);
+        }
+        Ok(Self {
+            inner: Arc::new(map),
+        })
+    }
+
+    pub fn len(&self) -> usize {
+        self.inner.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.inner.is_empty()
+    }
+}
+
+#[cfg(feature = "python")]
+impl RustMergeTable {
+    #[cfg(test)]
+    fn from_map(entries: HashMap<String, u32>) -> Self {
+        Self {
+            inner: Arc::new(entries.into_iter().collect()),
+        }
+    }
+
+    pub(crate) fn clone_inner(&self) -> Arc<ahash::AHashMap<String, u32>> {
+        Arc::clone(&self.inner)
+    }
+}
+
+#[cfg(feature = "python")]
 #[pyo3::pyfunction]
 #[pyo3(signature = (pieces, eligible, hard_cuts, tape=None))]
 pub(crate) fn _experimental_merge_plan(
@@ -207,9 +279,11 @@ mod tests {
         cuts: &[usize],
         tape: Option<&[bool]>,
     ) -> Result<Plan, Failure> {
+        let eligible: HashMap<String, u64> =
+            rules.iter().map(|(s, id)| (s.to_string(), *id)).collect();
         apply(
             &pieces.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
-            &rules.iter().map(|(s, id)| (s.to_string(), *id)).collect(),
+            &eligible,
             cuts,
             tape,
         )
@@ -320,5 +394,83 @@ mod tests {
         ));
         assert!(!partition_valid(&[(0, 2, "ab".into(), Some(1))], 2, 0));
         assert!(!partition_valid(&[(0, 0, "".into(), None)], 0, 0));
+    }
+
+    #[test]
+    fn eligible_lookup_parity_hashmap_u64_and_ahashmap_u32() {
+        type Rule<'a> = (&'a str, u32);
+        type ParityCase<'a> = (&'a [&'a str], &'a [Rule<'a>], &'a [usize], Option<&'a [bool]>);
+        let cases: &[ParityCase<'_>] = &[
+            (
+                &["a", "b", "c", "d"],
+                &[("ab", 9), ("abc", 1), ("cd", 2)],
+                &[],
+                None,
+            ),
+            (
+                &["", "", "a", ""],
+                &[("", 0), ("a", u32::MAX)],
+                &[2],
+                None,
+            ),
+            (
+                &["中", "文", "😀", "<0xC3>", "<0xA9>"],
+                &[
+                    ("中文", 42),
+                    ("中文😀", 7),
+                    ("😀<0xC3>", 99),
+                    ("<0xC3><0xA9>", u32::MAX),
+                ],
+                &[3],
+                None,
+            ),
+            (
+                &["a", "b", "c"],
+                &[("ab", 1), ("bc", 2), ("abc", 3)],
+                &[],
+                Some(&[true, false, false]),
+            ),
+        ];
+
+        for (pieces, rules, cuts, tape) in cases {
+            let owned_pieces: Vec<String> = pieces.iter().map(|s| s.to_string()).collect();
+            let hashmap_u64: HashMap<String, u64> = rules
+                .iter()
+                .map(|(s, id)| (s.to_string(), u64::from(*id)))
+                .collect();
+            let ahashmap_u32: ahash::AHashMap<String, u32> =
+                rules.iter().map(|(s, id)| (s.to_string(), *id)).collect();
+
+            let plan_hm = apply(&owned_pieces, &hashmap_u64, cuts, *tape).unwrap();
+            let plan_ahm = apply(&owned_pieces, &ahashmap_u32, cuts, *tape).unwrap();
+            assert_eq!(plan_hm.groups, plan_ahm.groups);
+            assert_eq!(plan_hm.applied_merges, plan_ahm.applied_merges);
+            assert_eq!(plan_hm.decisions_consumed, plan_ahm.decisions_consumed);
+        }
+    }
+
+    #[cfg(feature = "python")]
+    #[test]
+    fn rust_merge_table_clone_inner_shares_arc_and_reports_len() {
+        let empty = RustMergeTable::from_map(HashMap::new());
+        assert_eq!(empty.len(), 0);
+        assert!(empty.is_empty());
+
+        let mut src = HashMap::new();
+        src.insert("ab".to_string(), 7u32);
+        src.insert("中文".to_string(), u32::MAX);
+        let mut src_copy = src.clone();
+        let table = RustMergeTable::from_map(src);
+        src_copy.insert("cd".to_string(), 99u32);
+        src_copy.insert("ab".to_string(), 123u32);
+
+        assert_eq!(table.len(), 2);
+        assert!(!table.is_empty());
+        let first = table.clone_inner();
+        let second = table.clone_inner();
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(first.get("ab").copied(), Some(7));
+        assert_eq!(first.get("中文").copied(), Some(u32::MAX));
+        assert!(!first.contains_key("cd"));
     }
 }
