@@ -17,9 +17,9 @@ from uniqtoken.pre_tokenizer import Normalizer, RegexPreTokenizer
 from uniqtoken.tokenizer import CustomTokenizer, Token
 from uniqtoken.unigram_trainer import UnigramModel
 
+HAS_NATIVE_EXTENSION = tokenizer_mod._native_core is not None
 HAS_NATIVE_OFFSETS = getattr(tokenizer_mod._native_core, "rust_encode_text_native_with_offsets", None) is not None
-HAS_RUST_MERGE_TABLE = getattr(tokenizer_mod._native_core, "RustMergeTable", None) is not None
-SKIP_NATIVE_REASON = "RustMergeTable not compiled locally; verified in CI"
+SKIP_NATIVE_REASON = "native uniqtoken_core extension not compiled locally; verified in CI"
 
 _ALL_NATIVE_FN_NAMES = (
     "rust_encode_text_native",
@@ -234,7 +234,7 @@ class TestSuperBpeNativePipeline(unittest.TestCase):
     # Group A — Independent 4-mode native parity (compiled Rust only)
     # ------------------------------------------------------------------
 
-    @unittest.skipUnless(HAS_RUST_MERGE_TABLE, SKIP_NATIVE_REASON)
+    @unittest.skipUnless(HAS_NATIVE_EXTENSION, SKIP_NATIVE_REASON)
     def test_encode_strings_native_matches_python_inlined(self) -> None:
         tok = _make_tokenizer()
         native = tokenizer_mod._native_core
@@ -276,7 +276,7 @@ class TestSuperBpeNativePipeline(unittest.TestCase):
         batch_spy.assert_called_once()
         self.assertIsInstance(batch_spy.call_args.kwargs.get("merge_table"), table_cls)
 
-    @unittest.skipUnless(HAS_RUST_MERGE_TABLE, SKIP_NATIVE_REASON)
+    @unittest.skipUnless(HAS_NATIVE_EXTENSION, SKIP_NATIVE_REASON)
     def test_encode_ids_native_matches_python_inlined(self) -> None:
         tok = _make_tokenizer()
         native = tokenizer_mod._native_core
@@ -323,7 +323,7 @@ class TestSuperBpeNativePipeline(unittest.TestCase):
         batch_spy.assert_called_once()
         self.assertIsInstance(batch_spy.call_args.kwargs.get("merge_table"), table_cls)
 
-    @unittest.skipUnless(HAS_RUST_MERGE_TABLE, SKIP_NATIVE_REASON)
+    @unittest.skipUnless(HAS_NATIVE_EXTENSION, SKIP_NATIVE_REASON)
     def test_encode_offsets_native_matches_python_inlined(self) -> None:
         self.assertTrue(HAS_NATIVE_OFFSETS)
         tok = _make_tokenizer()
@@ -377,7 +377,7 @@ class TestSuperBpeNativePipeline(unittest.TestCase):
         self.assertEqual(merged_out[1].text, "<0xA9>")
         self.assertEqual(merged_out[1].raw_span, byte_spans[1])
 
-    @unittest.skipUnless(HAS_RUST_MERGE_TABLE, SKIP_NATIVE_REASON)
+    @unittest.skipUnless(HAS_NATIVE_EXTENSION, SKIP_NATIVE_REASON)
     def test_count_tokens_native_matches_python_inlined(self) -> None:
         tok = _make_tokenizer()
         base_tok = _make_tokenizer(include_cross_word=False)
@@ -519,7 +519,7 @@ class TestSuperBpeNativePipeline(unittest.TestCase):
             t7 = kw7["merge_table"]
             self.assertIs(type(t7), _FakeRustMergeTableA)
 
-        if HAS_RUST_MERGE_TABLE:
+        if HAS_NATIVE_EXTENSION:
             real_cls = tokenizer_mod._native_core.RustMergeTable
             r1 = tok._native_pipeline_kwargs()["merge_table"]  # type: ignore[index]
             r2 = tok._native_pipeline_kwargs()["merge_table"]  # type: ignore[index]
@@ -746,7 +746,7 @@ class TestSuperBpeNativePipeline(unittest.TestCase):
         for spy in err_spies.values():
             spy.assert_called_once()
 
-    @unittest.skipUnless(HAS_RUST_MERGE_TABLE, SKIP_NATIVE_REASON)
+    @unittest.skipUnless(HAS_NATIVE_EXTENSION, SKIP_NATIVE_REASON)
     def test_rust_merge_table_malformed_inputs_and_mutation_isolation(self) -> None:
         native = tokenizer_mod._native_core
         assert native is not None
@@ -787,7 +787,7 @@ class TestSuperBpeNativePipeline(unittest.TestCase):
         self.assertEqual(sub_table.len(), 1)
         self.assertFalse(sub_table.is_empty())
 
-    @unittest.skipUnless(HAS_RUST_MERGE_TABLE, SKIP_NATIVE_REASON)
+    @unittest.skipUnless(HAS_NATIVE_EXTENSION, SKIP_NATIVE_REASON)
     def test_direct_rust_none_leaf_id_fails_pre_merge_without_partial_output(self) -> None:
         native = tokenizer_mod._native_core
         assert native is not None
@@ -821,7 +821,7 @@ class TestSuperBpeNativePipeline(unittest.TestCase):
     # Group D — Positional backward compatibility & export contract
     # ------------------------------------------------------------------
 
-    @unittest.skipUnless(HAS_RUST_MERGE_TABLE, SKIP_NATIVE_REASON)
+    @unittest.skipUnless(HAS_NATIVE_EXTENSION, SKIP_NATIVE_REASON)
     def test_all_eight_native_functions_accept_positional_calls_without_merge_table(self) -> None:
         native = tokenizer_mod._native_core
         assert native is not None
@@ -853,7 +853,7 @@ class TestSuperBpeNativePipeline(unittest.TestCase):
         self.assertEqual(native.rust_count_tokens(text, trie, *common), 2)
         self.assertEqual(native.rust_count_tokens_batch(texts, trie, *common), [2, 2])
 
-    @unittest.skipUnless(HAS_RUST_MERGE_TABLE, SKIP_NATIVE_REASON)
+    @unittest.skipUnless(HAS_NATIVE_EXTENSION, SKIP_NATIVE_REASON)
     def test_rust_merge_table_export_contract(self) -> None:
         uniqtoken = importlib.import_module("uniqtoken")
         uniqtoken_core = importlib.import_module("uniqtoken_core")
